@@ -1,0 +1,9 @@
+# Contexto de build del backend: sin artefactos, datos, secretos ni frontend.
+target/
+data/
+frontend/
+.git/
+.idea/
+.vscode/
+.env
+*.log

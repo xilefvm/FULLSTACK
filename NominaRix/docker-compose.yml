@@ -1,3 +1,7 @@
+# Nominarix AIO: todo el stack (frontend, backend, PostgreSQL, Prometheus y Grafana)
+# en un único proyecto. Arranque: docker compose up -d --build
+name: nominarix
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -20,6 +24,29 @@ services:
     networks:
       - nominarix-net
 
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nominarix-backend
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-nominarix}
+      POSTGRES_USER: ${POSTGRES_USER:-nominarix}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    volumes:
+      # Ficheros de entrada y informes en el host (data/ está en .gitignore)
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - nominarix-net
+
   prometheus:
     image: prom/prometheus:v2.55.1
     container_name: nominarix-prometheus
@@ -34,11 +61,9 @@ services:
     volumes:
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - nominarix_prometheus:/prometheus
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
-      postgres:
-        condition: service_healthy
+      backend:
+        condition: service_started
     networks:
       - nominarix-net
 
@@ -69,8 +94,8 @@ services:
     restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-4200}:80"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      - backend
     networks:
       - nominarix-net
 

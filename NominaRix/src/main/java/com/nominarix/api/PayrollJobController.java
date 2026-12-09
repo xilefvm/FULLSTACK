@@ -167,8 +167,8 @@ public class PayrollJobController {
         if (execution == null) {
             return ResponseEntity.notFound().build();
         }
-        String reportPath = execution.getExecutionContext().getString("errorReportPath", null);
-        if (reportPath == null || !Files.exists(Path.of(reportPath))) {
+        Path reportPath = resolveReportPath(execution);
+        if (reportPath == null) {
             return ResponseEntity.notFound().build();
         }
 
@@ -178,6 +178,21 @@ public class PayrollJobController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         "attachment; filename=\"error-report-job-" + executionId + ".pdf\"")
                 .body(resource);
+    }
+
+    /**
+     * Localiza el PDF del informe. La ruta guardada en el contexto puede apuntar a otra máquina
+     * (p. ej. una ejecución lanzada desde Windows y consultada desde el contenedor), así que si no
+     * existe se busca el mismo nombre dentro del {@code report-dir} configurado.
+     */
+    private Path resolveReportPath(JobExecution execution) {
+        String stored = execution.getExecutionContext().getString("errorReportPath", null);
+        if (stored != null && Files.exists(Path.of(stored))) {
+            return Path.of(stored);
+        }
+        Path fallback = Path.of(properties.reportDir()).toAbsolutePath().normalize()
+                .resolve("error-report-job-" + execution.getId() + ".pdf");
+        return Files.exists(fallback) ? fallback : null;
     }
 
     /**

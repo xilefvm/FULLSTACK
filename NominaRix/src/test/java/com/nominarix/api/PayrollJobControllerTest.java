@@ -326,6 +326,21 @@ class PayrollJobControllerTest {
     }
 
     @Test
+    void errorReportFallsBackToTheReportDirWhenTheRecordedPathDoesNotExist() throws Exception {
+        Path reportDir = inputDir.resolve("reports");
+        Files.createDirectories(reportDir);
+        Files.write(reportDir.resolve("error-report-job-81.pdf"), "%PDF-1.4 fallback".getBytes(StandardCharsets.US_ASCII));
+        ExecutionContext context = new ExecutionContext();
+        context.putString("errorReportPath", "C:\\otra-maquina\\error-report-job-81.pdf");
+        JobExecution ex81 = queryableExecution(81L, "SEQUENTIAL", context);
+        when(jobExplorer.getJobExecution(81L)).thenReturn(ex81);
+
+        mvc.perform(get("/api/v1/jobs/81/error-report"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("application/pdf"));
+    }
+
+    @Test
     void errorReportIsNotFoundWhenTheExecutionHasNoReportPathRecorded() throws Exception {
         JobExecution ex = queryableExecution(80L, "SEQUENTIAL", new ExecutionContext());
         when(jobExplorer.getJobExecution(80L)).thenReturn(ex);

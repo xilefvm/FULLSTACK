@@ -129,11 +129,13 @@ export class PayrollApiService {
     size: number
   ): Observable<Page<PayrollRow>> {
     let params = new HttpParams().set('page', page).set('size', size);
-    if (filters.period) {
-      params = params.set('period', filters.period);
+    const period = filters.period?.trim();
+    const employeeId = filters.employeeId?.trim();
+    if (period) {
+      params = params.set('period', period);
     }
-    if (filters.employeeId) {
-      params = params.set('employeeId', filters.employeeId);
+    if (employeeId) {
+      params = params.set('employeeId', employeeId);
     }
     return this.http
       .get<Page<PayrollRow>>(`${this.baseUrl}/payrolls`, { params })
