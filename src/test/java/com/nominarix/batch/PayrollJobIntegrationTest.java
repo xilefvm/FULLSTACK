@@ -1,0 +1,114 @@
+package com.nominarix.batch;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.Job;
+import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.JobParameters;
+import org.springframework.batch.core.JobParametersBuilder;
+import org.springframework.batch.core.launch.JobLauncher;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+@Testcontainers
+class PayrollJobIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Autowired
+    private JobLauncher jobLauncher;
+
+    @Autowired
+    private Job payrollProcessingJob;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void shouldProcessValidRecordsSkipInvalidOnesEnsureIdempotencyAndGeneratePdfReport() throws Exception {
+        Path csvFile = tempDir.resolve("test-payroll.csv");
+        Files.writeString(csvFile, """
+                employeeId,taxId,fullName,payrollPeriod,contractType,iban,baseSalary,overtimePay,bonuses,currency
+                EMP001,12345678A,Carlos Ruiz,2026-12,INDEFINIDO,ES9121000418450200051332,2500.00,100.00,0.00,EUR
+                EMP002,87654321B,Laura Gómez,2026-12,TEMPORAL,ES9121000418450200051333,1800.00,0.00,200.00,EUR
+                EMP003,11111111C,Pedro Malo,2026-12,INDEFINIDO,BAD_IBAN,2000.00,0.00,0.00,EUR
+                EMP004,22222222D,Marta Error,2026-99,INDEFINIDO,ES9121000418450200051334,2000.00,0.00,0.00,EUR
+                """);
+
+        JobParameters params1 = new JobParametersBuilder()
+                .addString("inputFile", csvFile.toAbsolutePath().toString())
+                .addString("inputFormat", "CSV")
+                .addLong("runTimestamp", 1L)
+                .toJobParameters();
+
+        JobExecution exec1 = jobLauncher.run(payrollProcessingJob, params1);
+        assertThat(exec1.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+
+        Integer validCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM payroll_records", Integer.class);
+        Integer errorCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payroll_processing_errors WHERE job_execution_id = ?",
+                Integer.class, exec1.getId());
+
+        assertThat(validCount).isEqualTo(2);
+        assertThat(errorCount).isEqualTo(2);
+
+        String pdfPath = exec1.getExecutionContext().getString("errorReportPath");
+        assertThat(pdfPath).isNotBlank();
+        assertThat(Files.exists(Path.of(pdfPath))).isTrue();
+        assertThat(Files.size(Path.of(pdfPath))).isGreaterThan(500L);
+
+        // Re-run same file: idempotency must prevent duplicate rows in payroll_records
+        JobParameters params2 = new JobParametersBuilder()
+                .addString("inputFile", csvFile.toAbsolutePath().toString())
+                .addString("inputFormat", "CSV")
+                .addString("executionMode", "PARALLEL")
+                .addLong("runTimestamp", 2L)
+                .toJobParameters();
+
+        JobExecution exec2 = jobLauncher.run(payrollProcessingJob, params2);
+        assertThat(exec2.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+
+        Integer validCountAfterRerun = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM payroll_records", Integer.class);
+        assertThat(validCountAfterRerun).isEqualTo(2);
+
+        // Métricas exactas por ejecución (payroll_job_metrics)
+        var m1 = jdbcTemplate.queryForMap(
+                "SELECT execution_mode, inserted_count, duplicate_count, skipped_count FROM payroll_job_metrics WHERE job_execution_id = ?",
+                exec1.getId());
+        assertThat(m1.get("execution_mode")).isEqualTo("SEQUENTIAL");
+        assertThat(((Number) m1.get("inserted_count")).longValue()).isEqualTo(2L);
+        assertThat(((Number) m1.get("duplicate_count")).longValue()).isZero();
+        assertThat(((Number) m1.get("skipped_count")).longValue()).isEqualTo(2L);
+
+        var m2 = jdbcTemplate.queryForMap(
+                "SELECT execution_mode, inserted_count, duplicate_count, skipped_count FROM payroll_job_metrics WHERE job_execution_id = ?",
+                exec2.getId());
+        assertThat(m2.get("execution_mode")).isEqualTo("PARALLEL");
+        assertThat(((Number) m2.get("inserted_count")).longValue()).isZero();
+        assertThat(((Number) m2.get("duplicate_count")).longValue()).isEqualTo(2L);
+        assertThat(((Number) m2.get("skipped_count")).longValue()).isEqualTo(2L);
+
+        // El modo PARALLEL debe enrutar al step paralelo
+        Integer parallelSteps = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM BATCH_STEP_EXECUTION WHERE JOB_EXECUTION_ID = ? AND STEP_NAME = 'processPayrollStepParallel'",
+                Integer.class, exec2.getId());
+        assertThat(parallelSteps).isEqualTo(1);
+    }
+}
