@@ -21,11 +21,21 @@ Soluciones reales que combinan front-end y back-end. Cada proyecto vive en su pr
 
 ## 🧭 Proyectos
 
-| Proyecto | Descripción | Estado |
-|----------|-------------|--------|
-| 🧹 [DataClean](./DataClean) | Limpieza y tratamiento de datos | ✅ Estable |
+| Proyecto | Descripción | Stack | Estado |
+|----------|-------------|-------|--------|
+| 🧹 [DataClean](./DataClean) | Limpieza y tratamiento de datos | — | ✅ Estable |
+| 💶 [NominaRix](./NominaRix) | Procesamiento batch de nóminas con auditoría, reproceso y consola de operaciones | Java 21 · Spring Boot 3.4 · Spring Batch · PostgreSQL · Angular 19 · Docker | ✅ Estable |
 
-> Cada proyecto nuevo añade una fila a esta tabla con su nombre, una línea de descripción y su estado (🚧 en desarrollo, ✅ estable, 🗄️ archivado). Las tecnologías de cada proyecto se detallan en su propio README.
+> Cada proyecto nuevo añade una fila a esta tabla con su nombre, una línea de descripción, su stack y su estado (🚧 en desarrollo, ✅ estable, 🗄️ archivado). Los detalles técnicos de cada proyecto viven en su propio README.
+
+### 💶 NominaRix, en resumen
+
+- **Batch de nóminas** con Spring Batch: lectura de CSV, validación, cálculo, escritura idempotente y reintentos.
+- **Consola Angular** para subir ficheros, lanzar ejecuciones (`SEQUENTIAL` / `PARALLEL`), seguir KPIs y revisar el historial.
+- **Base de datos versionada** con Flyway y **observabilidad** con Prometheus y Grafana.
+- **Calidad:** tests de backend y frontend, cobertura al 100 % y análisis continuo con SonarQube.
+
+Más detalles, arranque con Docker y configuración en [NominaRix/README.md](./NominaRix/README.md).
 
 ---
 
@@ -33,10 +43,12 @@ Soluciones reales que combinan front-end y back-end. Cada proyecto vive en su pr
 
 ```text
 FULLSTACK/
-├── DataClean/        # 🧹 Limpieza de datos
-│   └── README.md     # Documentación propia del proyecto
-├── README.md         # Este archivo
-└── LICENSE           # MIT
+├── DataClean/          # 🧹 Limpieza de datos
+│   └── README.md       # Documentación propia del proyecto
+├── NominaRix/          # 💶 Procesamiento batch de nóminas (Java + Angular)
+│   └── README.md       # Documentación propia del proyecto
+├── README.md           # Este archivo
+└── LICENSE             # MIT
 ```
 
 ---
@@ -50,6 +62,7 @@ cd FULLSTACK
 
 # 2. Entrar en el proyecto que quieras ejecutar
 cd DataClean
+cd NominaRix
 ```
 
 Cada proyecto indica en su README los requisitos, la configuración y los pasos de ejecución.
