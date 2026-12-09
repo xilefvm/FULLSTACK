@@ -1,0 +1,78 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: nominarix
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:nominarix}?reWriteBatchedInserts=true
+    username: ${POSTGRES_USER:nominarix}
+    password: ${POSTGRES_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: NominarixHikariPool
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 500
+        order_inserts: true
+        order_updates: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+  batch:
+    jdbc:
+      initialize-schema: always
+    job:
+      enabled: false
+
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        spring.batch.chunk: true
+        spring.batch.job: true
+
+nominarix:
+  batch:
+    input-dir: ${NOMINARIX_INPUT_DIR:./data/input}
+    report-dir: ${NOMINARIX_REPORT_DIR:./data/reports}
+    chunk-size: ${NOMINARIX_CHUNK_SIZE:500}
+    skip-limit: ${NOMINARIX_SKIP_LIMIT:5000}
+    retry-limit: 3
+    max-errors-in-pdf: 2000
+    concurrency: ${NOMINARIX_CONCURRENCY:4}
+
+logging:
+  level:
+    root: INFO
+    com.nominarix: INFO
+    org.springframework.batch: INFO
