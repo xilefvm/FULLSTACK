@@ -24,7 +24,7 @@ Soluciones reales que combinan front-end y back-end. Cada proyecto vive en su pr
 | Proyecto | Descripción | Stack | Estado |
 |----------|-------------|-------|--------|
 | 🧹 [DataClean](./DataClean) | Limpieza y tratamiento de datos | — | ✅ Estable |
-| 💶 [NominaRix](./NominaRix) | Procesamiento batch de nóminas con auditoría, reproceso y consola de operaciones | Java 21 · Spring Boot 3.4 · Spring Batch · PostgreSQL · Angular 19 · Docker | ✅ Estable |
+| 💶 [NominaRix](./NominaRix) | Procesamiento batch de nóminas con auditoría, reproceso y consola de operaciones | Java 21 · Spring Boot 4 · Spring Batch · PostgreSQL · Angular 19 · Docker | ✅ Estable |
 
 > Cada proyecto nuevo añade una fila a esta tabla con su nombre, una línea de descripción, su stack y su estado (🚧 en desarrollo, ✅ estable, 🗄️ archivado). Los detalles técnicos de cada proyecto viven en su propio README.
 
