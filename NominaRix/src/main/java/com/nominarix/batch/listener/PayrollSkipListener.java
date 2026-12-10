@@ -13,6 +13,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.Objects;
+
 /**
  * Listener de tolerancia a fallos que captura registros omitidos (<em>skips</em>) en lectura,
  * procesamiento o escritura y los persiste en {@code payroll_processing_errors}.
@@ -92,14 +94,16 @@ public class PayrollSkipListener implements SkipListener<PayrollInputRecord, Pro
     private void persistError(String phase, Long lineNumber, String employeeId,
                               String errorCode, String errorMessage, String rawPayload) {
         jdbcTemplate.update(INSERT_ERROR_SQL,
-                jobExecutionId, stepName, phase, lineNumber, employeeId,
-                errorCode, errorMessage, rawPayload);
+                jobExecutionId, stepName, phase, lineNumber, truncate(employeeId, 61),
+                errorCode, Objects.requireNonNullElse(errorMessage, "Error sin detalle"), rawPayload);
     }
 
     private static String truncate(String s, int maxLen) {
         if (s == null) {
             return null;
         }
-        return s.length() <= maxLen ? s : s.substring(0, maxLen) + "...";
+        String safe = s.replace('\0', ' ');
+        int length = safe.codePointCount(0, safe.length());
+        return length <= maxLen ? safe : safe.substring(0, safe.offsetByCodePoints(0, maxLen)) + "...";
     }
 }

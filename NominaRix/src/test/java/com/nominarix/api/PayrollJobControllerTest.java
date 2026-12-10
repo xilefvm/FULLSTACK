@@ -194,6 +194,16 @@ class PayrollJobControllerTest {
     }
 
     @Test
+    void rejectsAnUnknownInputFormatBeforeLaunchingTheJob() throws Exception {
+        Files.writeString(inputDir.resolve("nominas.csv"), "cabecera\n");
+        mvc.perform(post("/api/v1/jobs/payroll")
+                        .contentType("application/json")
+                        .content("{\"inputFile\":\"nominas.csv\",\"inputFormat\":\"XML\"}"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(jobLauncher);
+    }
+
+    @Test
     void rejectsAnUnknownExecutionMode() throws Exception {
         Files.writeString(inputDir.resolve("nominas.csv"), "cabecera\n");
 

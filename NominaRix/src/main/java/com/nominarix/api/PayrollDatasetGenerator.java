@@ -6,10 +6,14 @@ import org.springframework.stereotype.Service;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.Random;
+import java.util.UUID;
 
 /**
  * Streaming synthetic dataset generator for high-volume CSV and JSON payroll benchmarks.
@@ -26,27 +30,58 @@ public class PayrollDatasetGenerator {
 
     public Path generate(String fileName, String format, int count, double invalidRate, String period) throws IOException {
         Path inputDir = Path.of(properties.inputDir()).toAbsolutePath().normalize();
-        Files.createDirectories(inputDir);
 
-        String resolvedFormat = (format == null || format.isBlank()) ? "CSV" : format.trim().toUpperCase();
+        String resolvedFormat = (format == null || format.isBlank()) ? "CSV" : format.trim().toUpperCase(Locale.ROOT);
+        if (!"CSV".equals(resolvedFormat) && !"JSON".equals(resolvedFormat)) {
+            throw new IllegalArgumentException("Formato de entrada no soportado: " + format);
+        }
+        try {
+            YearMonth.parse(period);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("El periodo debe tener formato YYYY-MM", ex);
+        }
+        if (!period.matches("[0-9]{4}-[0-9]{2}")) {
+            throw new IllegalArgumentException("El periodo debe tener formato YYYY-MM");
+        }
+        String extension = "." + resolvedFormat.toLowerCase(Locale.ROOT);
         String resolvedName = (fileName == null || fileName.isBlank())
-                ? "payroll-" + count + "." + resolvedFormat.toLowerCase()
+                ? "payroll-" + count + extension
                 : fileName.trim();
 
         Path target = inputDir.resolve(resolvedName).normalize();
-        if (!target.startsWith(inputDir)) {
+        if (!inputDir.equals(target.getParent()) || !resolvedName.equals(target.getFileName().toString())) {
             throw new IllegalArgumentException("Nombre de fichero inválido fuera de " + inputDir);
         }
-        Random random = new Random(42L);
+        if (!resolvedName.toLowerCase(Locale.ROOT).endsWith(extension)) {
+            throw new IllegalArgumentException("El nombre del fichero debe terminar en " + extension);
+        }
 
+        Files.createDirectories(inputDir);
+        Path temporary = Files.createTempFile(inputDir, "dataset-", ".part");
+        try {
+            writeDataset(temporary, resolvedFormat, count, invalidRate, period);
+            try {
+                return Files.move(temporary, target);
+            } catch (FileAlreadyExistsException ex) {
+                // A previously generated file may still be queued for processing.
+                String uniqueName = UUID.randomUUID() + "-" + resolvedName;
+                return Files.move(temporary, inputDir.resolve(uniqueName));
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private void writeDataset(Path target, String format, int count, double invalidRate, String period)
+            throws IOException {
+        Random random = new Random(42L);
         try (BufferedWriter writer = Files.newBufferedWriter(target, StandardCharsets.UTF_8)) {
-            if ("JSON".equals(resolvedFormat)) {
+            if ("JSON".equals(format)) {
                 writeJson(writer, count, invalidRate, period, random);
             } else {
                 writeCsv(writer, count, invalidRate, period, random);
             }
         }
-        return target;
     }
 
     private void writeCsv(BufferedWriter w, int count, double invalidRate, String period, Random rnd) throws IOException {

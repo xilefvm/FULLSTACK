@@ -46,6 +46,22 @@ class PayrollValidatorTest {
     }
 
     @Test
+    void rejectsNamesThatCannotBeStored() {
+        var record = valid();
+        for (String name : java.util.List.of("x".repeat(151), "Nombre" + (char) 0 + "prueba")) {
+            assertRejected(with(record.employeeId(), record.taxId(), name, record.payrollPeriod(),
+                    record.contractType(), record.iban(), record.baseSalary(), null, null, "EUR"), "INVALID_FULL_NAME");
+        }
+    }
+
+    @Test
+    void rejectsPeriodsThatExceedTheStorageFormat() {
+        var record = valid();
+        assertRejected(with(record.employeeId(), record.taxId(), record.fullName(), "+12026-12",
+                record.contractType(), record.iban(), record.baseSalary(), null, null, "EUR"), "INVALID_PERIOD");
+    }
+
+    @Test
     void rejectsANullRecord() {
         assertRejected(null, "NULL_RECORD");
     }

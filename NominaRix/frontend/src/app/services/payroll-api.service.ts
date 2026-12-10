@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
-import { Observable, catchError, switchMap, takeWhile, throwError, timer } from 'rxjs';
+import { Observable, catchError, exhaustMap, takeWhile, throwError, timer } from 'rxjs';
 import {
   BatchStatus,
   ErrorSummary,
@@ -75,7 +75,7 @@ export class PayrollApiService {
    */
   pollJobStatus(executionId: number, intervalMs = 1500): Observable<JobStatusResponse> {
     return timer(0, intervalMs).pipe(
-      switchMap(() => this.getJobStatus(executionId)),
+      exhaustMap(() => this.getJobStatus(executionId)),
       takeWhile((res) => !this.isTerminalStatus(res.status), true)
     );
   }

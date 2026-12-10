@@ -96,6 +96,37 @@ class PayrollDatasetGeneratorTest {
                 .hasMessageContaining("inválido");
     }
     @Test
+    void rejectsUnsupportedFormatOrMismatchedExtension() {
+        assertThatThrownBy(() -> generator().generate("sub/../demo.csv", "CSV", 1, 0, "2026-12"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> generator().generate("demo.xml", "XML", 1, 0, "2026-12"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> generator().generate("demo.csv", "JSON", 1, 0, "2026-12"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectsInvalidPeriodsBeforePublishingAnyFile() throws IOException {
+        for (String period : List.of("2026-13", "+12026-12")) {
+            assertThatThrownBy(() -> generator().generate("demo.json", "JSON", 1, 0, period))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        try (var files = Files.list(inputDir)) {
+            assertThat(files.toList()).isEmpty();
+        }
+    }
+
+    @Test
+    void keepsPreviouslyGeneratedFilesIntactWhenTheNameCollides() throws IOException {
+        Path first = generator().generate("demo.csv", "CSV", 1, 0, "2026-12");
+        Path second = generator().generate("demo.csv", "CSV", 1, 0, "2027-01");
+
+        assertThat(first).isNotEqualTo(second);
+        assertThat(Files.readString(first)).contains("2026-12");
+        assertThat(Files.readString(second)).contains("2027-01");
+    }
+
+    @Test
     void nullFormatDefaultsToCsv() throws IOException {
         Path file = generator().generate("nulo.csv", null, 1, 0.0, "2026-12");
 

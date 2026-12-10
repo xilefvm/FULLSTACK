@@ -10,6 +10,7 @@ import com.nominarix.domain.exception.PayrollValidationException;
 import com.nominarix.domain.model.PayrollInputRecord;
 import com.nominarix.domain.model.ProcessedPayroll;
 import com.nominarix.report.GenerateErrorReportTasklet;
+import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
 import org.springframework.batch.core.job.flow.JobExecutionDecider;
@@ -19,10 +20,12 @@ import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.flow.FlowExecutionStatus;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.launch.support.RunIdIncrementer;
+import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.batch.item.ItemStreamReader;
 import org.springframework.batch.item.file.FlatFileParseException;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.core.task.SyncTaskExecutor;
@@ -88,6 +91,29 @@ public class BatchConfig {
         return executor;
     }
 
+    @Bean
+    public ThreadPoolTaskExecutor payrollLaunchExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(1);
+        executor.setQueueCapacity(16);
+        executor.setThreadNamePrefix("payroll-job-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(25);
+        return executor;
+    }
+
+    @Bean
+    public TaskExecutorJobLauncher payrollApiJobLauncher(
+            JobRepository jobRepository,
+            @Qualifier("payrollLaunchExecutor") TaskExecutor payrollLaunchExecutor
+    ) {
+        TaskExecutorJobLauncher launcher = new TaskExecutorJobLauncher();
+        launcher.setJobRepository(jobRepository);
+        launcher.setTaskExecutor(payrollLaunchExecutor);
+        return launcher;
+    }
+
     /**
      * Define el job principal con {@link RunIdIncrementer} para permitir múltiples ejecuciones
      * parametrizadas y trazabilidad completa en {@code BATCH_JOB_EXECUTION}.
@@ -101,6 +127,12 @@ public class BatchConfig {
             Step generateErrorReportStep,
             PayrollMetricsListener metricsListener
     ) {
+        JobExecutionDecider processingOutcome = (execution, reportStep) -> {
+            boolean allStepsCompleted = execution.getStepExecutions().stream()
+                    .allMatch(step -> step.getStatus() == BatchStatus.COMPLETED);
+            return new FlowExecutionStatus(allStepsCompleted ? "COMPLETED" : "FAILED");
+        };
+
         return new JobBuilder("payrollProcessingJob", jobRepository)
                 .incrementer(new RunIdIncrementer())
                 .listener(metricsListener)
@@ -112,6 +144,12 @@ public class BatchConfig {
                     .on("*").to(generateErrorReportStep)
                 .from(processPayrollStepSequential)
                     .on("*").to(generateErrorReportStep)
+                .from(generateErrorReportStep)
+                    .on("*").to(processingOutcome)
+                .from(processingOutcome)
+                    .on("FAILED").fail()
+                .from(processingOutcome)
+                    .on("COMPLETED").end()
                 .end()
                 .build();
     }
@@ -148,7 +186,7 @@ public class BatchConfig {
             IdempotentPayrollWriter payrollWriter,
             PayrollSkipListener skipListener,
             PayrollMetricsListener metricsListener,
-            ThreadPoolTaskExecutor payrollParallelTaskExecutor
+            @Qualifier("payrollParallelTaskExecutor") ThreadPoolTaskExecutor payrollParallelTaskExecutor
     ) {
         return buildProcessStep(STEP_PARALLEL, jobRepository, transactionManager, properties,
                 payrollItemReader, payrollItemProcessor, payrollWriter, skipListener, metricsListener,

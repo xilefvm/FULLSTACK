@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { PayrollApiService } from './payroll-api.service';
@@ -48,6 +48,24 @@ describe('PayrollApiService', () => {
     expect(req.request.body).toEqual({ inputFile: 'payroll-10000.csv', inputFormat: 'CSV', executionMode: 'SEQUENTIAL' });
     req.flush({ jobExecutionId: 42, status: 'STARTED', errorReportUrl: '/api/v1/jobs/42/error-report' });
   });
+
+  it('keeps a slow status request alive across polling ticks', fakeAsync(() => {
+    const statuses: string[] = [];
+    service.pollJobStatus(42, 1000).subscribe((response) => statuses.push(response.status));
+
+    tick(0);
+    const first = httpMock.expectOne('/api/v1/jobs/42');
+    tick(2000);
+    expect(first.cancelled).toBeFalse();
+    httpMock.expectNone('/api/v1/jobs/42');
+    first.flush({ status: 'STARTED' });
+
+    tick(1000);
+    httpMock.expectOne('/api/v1/jobs/42').flush({ status: 'COMPLETED' });
+    tick(2000);
+    httpMock.expectNone('/api/v1/jobs/42');
+    expect(statuses).toEqual(['STARTED', 'COMPLETED']);
+  }));
 
   it('should normalize ProblemDetail RFC 7807 errors', () => {
     service.launchJob({ inputFile: '../secret.csv', inputFormat: 'CSV', executionMode: 'SEQUENTIAL' }).subscribe({

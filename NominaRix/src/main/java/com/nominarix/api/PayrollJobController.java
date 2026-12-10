@@ -16,6 +16,7 @@ import org.springframework.batch.core.JobParameters;
 import org.springframework.batch.core.JobParametersBuilder;
 import org.springframework.batch.core.explore.JobExplorer;
 import org.springframework.batch.core.launch.JobLauncher;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -55,7 +56,7 @@ public class PayrollJobController {
     private final PayrollQueryService queryService;
 
     public PayrollJobController(
-            JobLauncher jobLauncher,
+            @Qualifier("payrollApiJobLauncher") JobLauncher jobLauncher,
             Job payrollProcessingJob,
             JobExplorer jobExplorer,
             PayrollDatasetGenerator datasetGenerator,
@@ -80,6 +81,7 @@ public class PayrollJobController {
      */
     public record LaunchJobRequest(
             @NotBlank String inputFile,
+            @Pattern(regexp = "(?i)\\s*(?:CSV|JSON)?\\s*", message = "inputFormat debe ser CSV o JSON")
             String inputFormat,
             @Pattern(regexp = "SEQUENTIAL|PARALLEL", message = "executionMode debe ser SEQUENTIAL o PARALLEL")
             String executionMode
@@ -100,20 +102,23 @@ public class PayrollJobController {
             throw new IllegalArgumentException("El fichero de entrada no existe: " + resolvedInput);
         }
 
+        Path realInput = resolvedInput.toRealPath();
+        requireInsideInputDirectory(Path.of(properties.inputDir()).toRealPath(), realInput);
         String mode = request.executionMode() != null ? request.executionMode() : "SEQUENTIAL";
-        String sha = fileService.sha256(resolvedInput);
+        String sha = fileService.sha256(realInput);
         Long previousJob = fileService.previousJobFor(sha).orElse(null);
 
         JobParameters params = new JobParametersBuilder()
-                .addString("inputFile", resolvedInput.toString())
+                .addString("inputFile", realInput.toString())
                 .addString("inputFormat", request.inputFormat() != null ? request.inputFormat() : "")
                 .addString("executionMode", mode)
-                .addLong("runTimestamp", System.currentTimeMillis())
+                .addString("requestId", java.util.UUID.randomUUID().toString())
                 .toJobParameters();
 
+        long fileSize = Files.size(realInput);
         JobExecution execution = jobLauncher.run(payrollProcessingJob, params);
         fileService.recordLaunch(resolvedInput.getFileName().toString(), sha,
-                Files.size(resolvedInput), execution.getId());
+                fileSize, execution.getId());
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("jobExecutionId", execution.getId());
@@ -222,10 +227,14 @@ public class PayrollJobController {
                 ? candidate.normalize()
                 : baseDir.resolve(candidate).normalize();
 
+        requireInsideInputDirectory(baseDir, resolved);
+        return resolved;
+    }
+
+    private static void requireInsideInputDirectory(Path baseDir, Path resolved) {
         if (!resolved.startsWith(baseDir)) {
             throw new IllegalArgumentException(
                     "Acceso denegado: el fichero debe residir dentro de " + baseDir);
         }
-        return resolved;
     }
 }

@@ -63,6 +63,23 @@ class PayrollItemReaderFactoryTest {
     }
 
     @Test
+    void preservesPhysicalLineNumberAfterAParseError() throws Exception {
+        Path csv = dir.resolve("with-error.csv");
+        Files.writeString(csv, CSV_HEADER + "incorrect,row\n"
+                + "EMP001,12345678A,Carlos Ruiz,2026-12,INDEFINIDO,ES9121000418450200051332,2500.00,0,0,EUR\n");
+
+        var reader = factory.createReader(csv.toString(), "CSV");
+        reader.open(new ExecutionContext());
+        try {
+            assertThatThrownBy(reader::read)
+                    .isInstanceOf(org.springframework.batch.item.file.FlatFileParseException.class);
+            assertThat(reader.read().lineNumber()).isEqualTo(3L);
+        } finally {
+            reader.close();
+        }
+    }
+
+    @Test
     void readsJsonRecordsWhenFormatIsInferredFromExtension() throws Exception {
         Path json = dir.resolve("nominas.json");
         Files.writeString(json, """

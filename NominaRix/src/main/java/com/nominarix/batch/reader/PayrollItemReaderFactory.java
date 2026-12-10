@@ -5,7 +5,7 @@ import com.nominarix.domain.model.PayrollInputRecord;
 import org.springframework.batch.item.ItemStreamReader;
 import org.springframework.batch.item.file.FlatFileItemReader;
 import org.springframework.batch.item.file.builder.FlatFileItemReaderBuilder;
-import org.springframework.batch.item.file.mapping.FieldSetMapper;
+import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
 import org.springframework.batch.item.file.transform.FieldSet;
 import org.springframework.batch.item.json.JacksonJsonObjectReader;
 import org.springframework.batch.item.json.builder.JsonItemReaderBuilder;
@@ -17,7 +17,6 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Factoría de lectores en <em>streaming</em> para ficheros masivos CSV y JSON.
@@ -62,16 +61,14 @@ public class PayrollItemReaderFactory {
 
     private FlatFileItemReader<PayrollInputRecord> createCsvReader(Resource resource) {
         // La línea 1 es la cabecera CSV; los datos empiezan en la línea 2.
-        AtomicLong lineCounter = new AtomicLong(1);
+        DelimitedLineTokenizer tokenizer = new DelimitedLineTokenizer();
+        tokenizer.setNames("employeeId", "taxId", "fullName", "payrollPeriod", "contractType",
+                "iban", "baseSalary", "overtimePay", "bonuses", "currency");
         return new FlatFileItemReaderBuilder<PayrollInputRecord>()
                 .name("payrollCsvReader")
                 .resource(resource)
                 .linesToSkip(1)
-                .delimited()
-                .delimiter(",")
-                .names("employeeId", "taxId", "fullName", "payrollPeriod", "contractType",
-                        "iban", "baseSalary", "overtimePay", "bonuses", "currency")
-                .fieldSetMapper(new CsvPayrollFieldSetMapper(lineCounter))
+                .lineMapper((line, lineNumber) -> mapCsvRecord(tokenizer.tokenize(line), lineNumber))
                 .build();
     }
 
@@ -90,36 +87,26 @@ public class PayrollItemReaderFactory {
     /**
      * Mapea cada fila CSV a {@link PayrollInputRecord} conservando el número de línea exacto.
      */
-    private static class CsvPayrollFieldSetMapper implements FieldSetMapper<PayrollInputRecord> {
-        private final AtomicLong lineCounter;
+    private static PayrollInputRecord mapCsvRecord(FieldSet fs, int lineNumber) {
+        return new PayrollInputRecord(
+                (long) lineNumber,
+                fs.readString("employeeId"),
+                fs.readString("taxId"),
+                fs.readString("fullName"),
+                fs.readString("payrollPeriod"),
+                fs.readString("contractType"),
+                fs.readString("iban"),
+                parseDecimal(fs.readString("baseSalary")),
+                parseDecimal(fs.readString("overtimePay")),
+                parseDecimal(fs.readString("bonuses")),
+                fs.readString("currency")
+        );
+    }
 
-        private CsvPayrollFieldSetMapper(AtomicLong lineCounter) {
-            this.lineCounter = lineCounter;
+    private static BigDecimal parseDecimal(String raw) {
+        if (Objects.toString(raw, "").isBlank()) {
+            return null;
         }
-
-        @Override
-        public PayrollInputRecord mapFieldSet(FieldSet fs) {
-            long currentLine = lineCounter.incrementAndGet();
-            return new PayrollInputRecord(
-                    currentLine,
-                    fs.readString("employeeId"),
-                    fs.readString("taxId"),
-                    fs.readString("fullName"),
-                    fs.readString("payrollPeriod"),
-                    fs.readString("contractType"),
-                    fs.readString("iban"),
-                    parseDecimal(fs.readString("baseSalary")),
-                    parseDecimal(fs.readString("overtimePay")),
-                    parseDecimal(fs.readString("bonuses")),
-                    fs.readString("currency")
-            );
-        }
-
-        private static BigDecimal parseDecimal(String raw) {
-            if (Objects.toString(raw, "").isBlank()) {
-                return null;
-            }
-            return new BigDecimal(raw.trim());
-        }
+        return new BigDecimal(raw.trim());
     }
 }

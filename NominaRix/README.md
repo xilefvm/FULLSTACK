@@ -1,339 +1,269 @@
-<div align="center">
+﻿# NominaRix
 
-# 💶 Nominarix
+**Procesamiento de nóminas por lotes, con trazabilidad desde el fichero de entrada hasta el resultado de cada ejecución.**
 
-### Procesador masivo de nóminas y recibos, con diagnóstico, reproceso y observabilidad
+NominaRix recibe ficheros CSV o JSON, valida y calcula cada nómina, guarda los resultados en PostgreSQL y registra las incidencias del lote. La consola web permite generar datos de prueba, lanzar ejecuciones, consultar el historial y descargar informes. El proyecto permite comparar el procesamiento secuencial y paralelo y observar qué ocurre al ejecutar dos veces el mismo lote.
 
-![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk&logoColor=white)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4-6DB33F?logo=springboot&logoColor=white)
-![Spring Batch](https://img.shields.io/badge/Spring%20Batch-5-6DB33F)
-![Angular](https://img.shields.io/badge/Angular-19-DD0031?logo=angular&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
-![Coverage](https://img.shields.io/badge/cobertura-100%25-brightgreen)
-![License](https://img.shields.io/badge/licencia-MIT-blue)
+**Stack:** Java 21 · Spring Boot 3.4 · Spring Batch · PostgreSQL 16 · Angular 19 · OpenPDF · Docker Compose · Prometheus · Grafana
 
-Ingiere ficheros de **más de 100.000 registros** (CSV o JSON) en *streaming*, valida cada nómina, calcula importes con `BigDecimal` y garantiza que **reejecutar el mismo fichero nunca duplica datos**. Lo que falla no para el lote: queda registrado, agrupado y listo para corregir y reprocesar.
+[Arranque rápido](#arranque-rápido) · [Demo](#demo-de-procesamiento-y-reproceso) · [Arquitectura](#arquitectura) · [Formatos de entrada](#formatos-de-entrada) · [API](#referencia-de-la-api) · [Desarrollo](#desarrollo-local)
 
-[Características](#-características) · [Arquitectura](#-arquitectura) · [Puesta en marcha](#-puesta-en-marcha) · [API](#-api) · [Calidad](#-tests-y-calidad) · [Problemas](#-solución-de-problemas)
+> Las reglas de cálculo son las del proyecto. Usa datos sintéticos para explorar la consola y compartir informes. La API y las descargas se ofrecen sin autenticación en este entorno local.
 
-</div>
+## Arranque rápido
 
----
+Necesitas Docker con Compose v2 y el motor de contenedores en marcha. Ejecuta los comandos desde la raíz del repositorio. Los ejemplos de terminal usan PowerShell.
 
-## ✨ Características
+```powershell
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
+```
 
-| | Qué te da |
-|---|---|
-| 📥 **Ingesta en streaming** | CSV y JSON sin cargar el fichero en memoria. Subida con arrastrar y soltar, de hasta 100 MB. |
-| 🧮 **Cálculo exacto** | IRPF por tramos y cotizaciones de Seguridad Social por tipo de contrato, todo con `BigDecimal` y redondeo `HALF_UP`. |
-| 🔁 **Idempotencia real** | Cada nómina tiene una clave SHA-256 única. Reejecutar un fichero cuenta los duplicados en vez de insertarlos otra vez. |
-| 🛟 **Tolerancia a fallos** | Los registros erróneos se omiten (hasta un límite) y se guardan. Los errores transitorios de base de datos se reintentan con backoff exponencial. |
-| ⚡ **Modo paralelo** | `SEQUENTIAL` o `PARALLEL` con un número de hilos configurable. El pool de HikariCP está dimensionado para ello. |
-| 🩺 **Diagnóstico** | Resumen de errores agrupado por código, CSV listo para reproceso e informe PDF generado con OpenPDF. |
-| 🖥️ **Consola Angular** | Operaciones, historial paginado y auditoría de nóminas con filtros por periodo y empleado. |
-| 📊 **Observabilidad** | Métricas Micrometer en Prometheus y un dashboard de Grafana pre-provisionado. |
-| 🔐 **Datos protegidos** | El IBAN no se expone en la API y el NIF aparece enmascarado. Los ficheros se sanean contra *path traversal*. |
+Antes de arrancar, configura `POSTGRES_PASSWORD` y `GRAFANA_PASSWORD` en `.env`. Compose lee ese fichero automáticamente.
 
----
+```powershell
+docker compose up -d --build
+docker compose ps
+Invoke-RestMethod http://127.0.0.1:8080/actuator/health
+```
 
-## 🏗️ Arquitectura
+Espera a que el endpoint de salud responda con `UP` y abre la consola. La primera compilación descarga las imágenes y las dependencias de Maven y npm.
+
+| Servicio | Dirección por defecto | Uso |
+| --- | --- | --- |
+| Consola Angular | http://localhost:4200 | Operar lotes, revisar el historial y consultar nóminas |
+| API Spring Boot | http://localhost:8080 | Lanzar trabajos y consultar resultados por HTTP |
+| PostgreSQL | `localhost:5432` | Datos de negocio, incidencias y metadatos de Spring Batch |
+| Prometheus | http://localhost:9090 | Consultar métricas y estado de los targets |
+| Grafana | http://localhost:3000 | Dashboard **Nominarix - Batch Observability** |
+
+Grafana usa `GRAFANA_USER` (por defecto, `admin`) y `GRAFANA_PASSWORD`. Los ficheros de entrada y los PDF quedan en `data/input/` y `data/reports/` del equipo. PostgreSQL, Prometheus y Grafana usan volúmenes de Docker. Puedes detener el entorno con `docker compose down` y conservar esos datos.
+
+## Demo de procesamiento y reproceso
+
+En **Operaciones**, genera un CSV, elige el modo de ejecución y lanza el lote. Al terminar, revisa los contadores de inserciones, duplicados y omisiones. Abre el diagnóstico para ver los errores por código y descargar el CSV o el PDF. **Historial** muestra las ejecuciones anteriores y **Nóminas** permite filtrar los registros persistidos por periodo y empleado.
+
+La misma prueba se puede hacer por API. El ejemplo usa 1.000 filas y un periodo de demostración. Si ese periodo ya tiene datos del generador en tu entorno, elige otro para observar inserciones en la primera ejecución.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/v1'
+$period = '2026-12'
+$file = "demo-$period.csv"
+
+$generated = Invoke-RestMethod -Method Post -Uri "$api/datasets/generate?format=CSV&count=1000&invalidRate=0.03&period=$period&fileName=$file"
+
+$file = ($generated.filePath -split '[/\\]')[-1]
+$body = @{
+    inputFile = $file
+    inputFormat = 'CSV'
+    executionMode = 'SEQUENTIAL'
+} | ConvertTo-Json
+
+$first = Invoke-RestMethod -Method Post -Uri "$api/jobs/payroll" -ContentType 'application/json' -Body $body
+$firstId = $first.jobExecutionId
+Invoke-RestMethod "$api/jobs/$firstId" | ConvertTo-Json -Depth 6
+```
+
+`invalidRate=0.03` indica la probabilidad de generar una fila inválida. El número de incidencias puede variar. Consulta el estado y los pasos hasta que termine el procesamiento y, si el lote ha finalizado correctamente, ejecuta de nuevo el mismo fichero.
+
+```powershell
+$second = Invoke-RestMethod -Method Post -Uri "$api/jobs/payroll" -ContentType 'application/json' -Body $body
+$secondId = $second.jobExecutionId
+Invoke-RestMethod "$api/jobs/$secondId" | ConvertTo-Json -Depth 6
+
+Invoke-RestMethod "$api/jobs/$firstId/errors/summary?samples=3" | ConvertTo-Json -Depth 8
+Invoke-WebRequest "$api/jobs/$firstId/errors/export-csv" -OutFile errors.csv
+Invoke-WebRequest "$api/jobs/$firstId/error-report" -OutFile error-report.pdf
+```
+
+En una base de datos sin esas nóminas, la primera ejecución inserta las filas válidas. La segunda tiene otro ID y el mismo contenido: `alreadyProcessed` indica que el fichero ya se lanzó y `previousJobExecutionId` referencia una ejecución anterior. Las filas válidas que ya existen se cuentan como duplicadas. Las inválidas vuelven a quedar registradas en el diagnóstico de esa ejecución.
+
+Para subir un fichero propio, envíalo como multipart y usa el `fileName` que devuelve la API como `inputFile`.
+
+```powershell
+curl.exe --fail -F "file=@mis-nominas.csv" "$api/datasets/upload"
+```
+
+## Arquitectura
 
 ```mermaid
 flowchart LR
-    A[📄 CSV / JSON<br/>+100.000 registros] --> B[Reader en streaming]
-    B --> C{executionMode}
-    C -->|SEQUENTIAL| D[1 hilo]
-    C -->|PARALLEL| E[N hilos<br/>nominarix.batch.concurrency]
-    D --> F[Processor<br/>validación + cálculo]
-    E --> F
-    F -->|válido| G[Writer idempotente<br/>INSERT … ON CONFLICT DO NOTHING]
-    F -->|error| H[(payroll_processing_errors)]
-    G --> I[(payroll_records)]
-    G --> J[(payroll_job_metrics)]
-    H --> K[📑 Resumen · CSV de reproceso · PDF]
+    UI["Consola Angular"] --> API["API REST"]
+    API --> Files["Ficheros CSV / JSON"]
+    API --> Job["Spring Batch"]
+    Files --> Job
+    Job --> Reader["Lectura en streaming"]
+    Reader --> Processor["Validación y cálculo"]
+    Processor --> Writer["Escritura por chunks"]
+    Writer --> DB[("PostgreSQL")]
+    Reader -->|Omisiones| Errors["Registro de incidencias"]
+    Processor -->|Omisiones| Errors
+    Writer -->|Omisiones| Errors
+    Errors --> DB
+    DB --> Report["Informe PDF con OpenPDF"]
+    Report --> API
+    DB --> API
+    API -->|Métricas Actuator| Prom["Prometheus"]
+    Prom --> Grafana["Grafana"]
 ```
 
-### Decisiones técnicas
+### Del fichero a PostgreSQL
 
-- **Dinero sin sorpresas.** `PayrollCalculator` trabaja solo con `BigDecimal` y `RoundingMode.HALF_UP` a escala 2. Los tramos de IRPF están en una tabla ordenada (`IRPF_BRACKETS`) y las tasas de Seguridad Social dependen de `ContractType`.
-- **Conteo exacto en la idempotencia.** El writer envía cada chunk como arrays SQL en un único `INSERT … SELECT unnest(...) ON CONFLICT DO NOTHING`. Las filas afectadas son exactamente los insertados, y los duplicados son el resto del chunk. No se usa `batchUpdate` porque con `reWriteBatchedInserts=true` el driver no permite distinguir insertados de duplicados.
-- **Skip y retry por tipo de error.** Los errores de lectura, validación o escritura se omiten hasta `skip-limit` y quedan en `payroll_processing_errors`. Los errores transitorios (`TransientDataAccessException`, `CannotAcquireLockException`) se reintentan hasta `retry-limit` con backoff exponencial.
-- **Paralelismo acotado.** El reader está sincronizado y el pool de HikariCP (máx. 20 conexiones) tiene margen para los hilos configurados.
-- **API endurecida.** Validación con `@Valid`, errores RFC 7807 (`ProblemDetail`), nombres de fichero saneados y solo `.csv` / `.json`. Cada fichero lleva su SHA-256 para avisar de reprocesos.
-- **Esquema versionado.** Flyway gestiona el esquema. Las migraciones ya aplicadas no se modifican nunca.
+1. **Entrada.** El usuario sube un CSV/JSON o crea uno con el generador. El lanzamiento recibe el nombre del fichero dentro del directorio de entrada y calcula su SHA-256 para consultar si ese contenido ya se usó.
+2. **Lectura.** Spring Batch selecciona el lector por formato explícito o por extensión. Ambos lectores trabajan registro a registro. El modo paralelo sincroniza el acceso al lector y distribuye el procesamiento de los chunks entre los hilos del pool.
+3. **Validación y cálculo.** El procesador comprueba identidad, periodo, contrato, formato del IBAN e importes. La calculadora obtiene bruto, retenciones, cotizaciones y neto con `BigDecimal` y redondeo monetario `HALF_UP`.
+4. **Persistencia.** El writer agrupa los valores del chunk en arrays SQL y ejecuta un `INSERT … SELECT unnest(…) ON CONFLICT DO NOTHING`. PostgreSQL devuelve el número de filas insertadas. La diferencia entre las filas enviadas y las insertadas da el número de duplicados.
+5. **Diagnóstico.** El listener registra las filas omitidas junto con la fase de lectura, procesamiento o escritura y su código de error. El paso final genera un PDF. La API permite consultar el resumen y descargar las incidencias en CSV.
 
----
+### Qué protege la idempotencia
 
-## 🧰 Stack
+La huella del **fichero** identifica contenido idéntico y sirve para avisar al operador. Cambiar una fila o renombrar el fichero tiene efectos distintos: cambiar el contenido cambia la huella, mientras que renombrarlo conserva la huella.
 
-| Capa | Tecnología |
-|---|---|
-| Backend | Java 21 · Spring Boot 3.4 · Spring Batch · Spring Retry · Micrometer |
-| Datos | PostgreSQL 16 · Flyway · HikariCP |
-| Documentos | OpenPDF (informes de errores) |
-| Frontend | Angular 19 (standalone components, signals) · Karma + Istanbul |
-| Infraestructura | Docker Compose · Nginx · Prometheus · Grafana |
-| Calidad | JUnit 5 · Testcontainers 1.21 · JaCoCo · SonarQube |
+La clave de **cada nómina** se calcula a partir de `employeeId`, `payrollPeriod` y `taxId` y tiene una restricción única en PostgreSQL. Dos ficheros diferentes pueden contener la misma nómina. Si la clave ya existe, la fila original se conserva. Corregir importes de una nómina ya insertada requiere un flujo de actualización distinto del reproceso de incidencias.
 
----
+### Omisiones, reintentos y commits
 
-## 📁 Estructura
+Los errores de parseo y de validación que Spring Batch clasifica como omitibles consumen el presupuesto de `skip-limit`. Los fallos transitorios de PostgreSQL se reintentan con espera exponencial a partir de 500 ms, multiplicador 2 y un tope de 5 s. Al superar los límites, el paso de procesamiento puede quedar en `FAILED`. El flujo intenta generar el informe aunque falle el paso de carga y conserva el estado general `FAILED`. Consulta `steps[].status` para localizar el fallo.
 
-```text
-NominaRix/
-├── src/main/java/com/nominarix/
-│   ├── api/            # Controladores REST (jobs, datasets, nóminas)
-│   ├── batch/          # Configuración del job, reader, processor, writer y listeners
-│   ├── domain/         # Modelos, validador y calculadora (sin dependencias de Spring)
-│   ├── files/          # Almacenamiento de ficheros de entrada y saneado de rutas
-│   ├── query/          # Consultas de historial y auditoría
-│   └── report/         # Informe PDF de errores
-├── src/main/resources/
-│   ├── application.yml
-│   └── db/migration/   # V1 (esquema base) · V2 (auditoría y métricas)
-├── frontend/           # Consola Angular 19
-├── docker/             # Prometheus y Grafana (datasources y dashboards)
-├── docker-compose.yml
-└── sonar-project.properties
+La transacción cubre un chunk. Una ejecución interrumpida puede haber confirmado los chunks anteriores. Para saber cuántas nóminas nuevas quedaron guardadas consulta `metrics.insertedCount`; el `writeCount` técnico de Spring Batch también puede contar filas enviadas al writer que PostgreSQL descartó por duplicadas.
+
+### Datos y trazabilidad
+
+| Tabla | Responsabilidad |
+| --- | --- |
+| `BATCH_*` | Instancias, ejecuciones, parámetros, contexto y estado de cada paso |
+| `payroll_records` | Nóminas calculadas con la clave única de idempotencia |
+| `payroll_processing_errors` | Incidencias del lote, consultables por ID de ejecución |
+| `payroll_file_audit` | Huella y metadatos del fichero asociado a la ejecución |
+| `payroll_job_metrics` | Contadores de inserciones, duplicados y omisiones por ejecución |
+
+Flyway aplica las [migraciones del dominio](src/main/resources/db/migration) al arrancar. Spring Batch inicializa sus tablas de metadatos. La vista de nóminas enmascara el identificador fiscal y oculta el IBAN. Los ficheros de entrada, la base de datos y los informes de diagnóstico pueden contener datos personales.
+
+## Formatos de entrada
+
+**CSV.** Primera fila de cabecera, separador coma y punto decimal en los importes. El lector asigna los campos por posición.
+
+```csv
+employeeId,taxId,fullName,payrollPeriod,contractType,iban,baseSalary,overtimePay,bonuses,currency
+EMP001,10000000A,Persona de Prueba,2026-12,INDEFINIDO,ES9121000418450200051332,2400.00,120.00,75.00,EUR
 ```
 
----
+**JSON.** Array de objetos con los mismos campos. Los importes se expresan como números.
 
-## 🚀 Puesta en marcha
+```json
+[
+  {
+    "employeeId": "EMP001",
+    "taxId": "10000000A",
+    "fullName": "Persona de Prueba",
+    "payrollPeriod": "2026-12",
+    "contractType": "INDEFINIDO",
+    "iban": "ES9121000418450200051332",
+    "baseSalary": 2400.00,
+    "overtimePay": 120.00,
+    "bonuses": 75.00,
+    "currency": "EUR"
+  }
+]
+```
 
-### Requisitos
+El periodo usa `YYYY-MM`. Los contratos admitidos son `INDEFINIDO`, `TEMPORAL`, `PRACTICAS` y `AUTONOMO_COLABORADOR`. Los campos `overtimePay` y `bonuses` vacíos se tratan como cero, y la moneda vacía toma el valor `EUR`. Los dos ejemplos representan la misma clave de nómina. La exportación de errores contiene metadatos de diagnóstico y el contenido disponible de la fila. Para reprocesar, reconstruye las filas corregidas con el esquema de entrada.
 
-- **JDK 21**
-- **Maven 3.9+**
-- **Docker** y **Docker Compose**
-- **Node.js 20+** (solo para la consola Angular)
+## Referencia de la API
 
-### 1. Configurar las credenciales
+Todas las rutas de negocio comienzan por `/api/v1`.
 
-Las contraseñas **no tienen valor por defecto**. Crea tu `.env` a partir de la plantilla:
+| Método | Ruta | Entrada y resultado |
+| --- | --- | --- |
+| POST | `/datasets/generate` | `format` (CSV o JSON), `count` (1 a 1.000.000), `invalidRate` (0 a 1), `period` y `fileName` opcional. Devuelve ruta y metadatos del fichero generado. |
+| POST | `/datasets/upload` | Multipart con campo `file`, extensión `.csv` o `.json` y límite de petición de 100 MB. Devuelve nombre y huella. |
+| POST | `/jobs/payroll` | JSON con `inputFile`, `inputFormat` opcional y `executionMode` opcional (por defecto, `SEQUENTIAL`). Responde `202` con `jobExecutionId`. Un ejecutor en segundo plano procesa los lotes de uno en uno. |
+| GET | `/jobs/{id}` | Estado, modo, tiempos, métricas y resultado de cada paso. |
+| GET | `/jobs` | Historial paginado. `page` empieza en 0, `size` vale 20 por defecto y admite hasta 100. |
+| GET | `/jobs/{id}/errors/summary` | Incidencias agrupadas por código, con `samples` de 1 a 20 (por defecto, 3). |
+| GET | `/jobs/{id}/errors/export-csv` | Descarga del CSV de diagnóstico. |
+| GET | `/jobs/{id}/error-report` | Descarga del PDF. Devuelve `404` si la ejecución o su fichero de informe no están disponibles. |
+| GET | `/payrolls` | Nóminas paginadas. Admite filtros opcionales `period`, `employeeId`, `page` y `size`. |
+
+Los errores gestionados por la API se describen con `ProblemDetail`. Para comprobar disponibilidad y métricas se usan `/actuator/health` y `/actuator/prometheus`, fuera del prefijo de la API.
+
+## Configuración y observabilidad
+
+Los puertos publicados por Compose se ajustan mediante `POSTGRES_PORT`, `BACKEND_PORT`, `FRONTEND_PORT`, `PROMETHEUS_PORT` y `GRAFANA_PORT`. Los servicios se comunican con sus puertos internos: Nginx y Prometheus usan `backend:8080`, y el backend accede a `postgres:5432`.
+
+| Ajuste del backend | Valor inicial | Efecto |
+| --- | --- | --- |
+| `NOMINARIX_INPUT_DIR` | `./data/input` | Directorio de entrada |
+| `NOMINARIX_REPORT_DIR` | `./data/reports` | Directorio de PDF |
+| `NOMINARIX_CHUNK_SIZE` | `500` | Registros por chunk |
+| `NOMINARIX_SKIP_LIMIT` | `5000` | Límite de errores omitibles |
+| `NOMINARIX_CONCURRENCY` | `4` | Hilos en modo paralelo |
+| `nominarix.batch.retry-limit` | `3` | Límite de reintentos de Spring Batch |
+| `nominarix.batch.max-errors-in-pdf` | `2000` | Límite de incidencias detalladas en el PDF |
+
+Al ejecutar Java en local, las variables se establecen en el entorno del proceso. Para cambiar los ajustes del batch en Docker, pásalos al servicio `backend` mediante su bloque `environment` o un fichero Compose de override. Los valores de `.env` por sí solos sirven para interpolar las variables referenciadas por Compose.
+
+Prometheus recoge métricas cada cinco segundos y Grafana tiene preconfigurados el origen de datos y el dashboard. Puedes observar la duración de los lotes, el rendimiento de los chunks, la memoria JVM, el uso de conexiones de HikariCP y los contadores de inserciones, duplicados y omisiones. Usa el filtro por modo para explorar secuencial y paralelo. Para comparar tiempos de inserción, ejecuta ambos modos sobre conjuntos equivalentes que partan sin esas claves en la base de datos. Repetir el mismo fichero sobre la misma base mide principalmente el tratamiento de duplicados.
+
+## Desarrollo local
+
+Para trabajar fuera de los contenedores de aplicación necesitas **JDK 21**, **Maven 3.9**, **Node.js 22** con npm y Docker para PostgreSQL y las pruebas de integración.
 
 ```powershell
-Copy-Item .env.example .env
+docker compose up -d postgres
+$env:POSTGRES_PASSWORD = Read-Host 'Introduce el POSTGRES_PASSWORD de .env'
+mvn spring-boot:run
 ```
 
-Edita `.env` y define como mínimo:
-
-```ini
-POSTGRES_PASSWORD=una-contrasena-larga
-GRAFANA_PASSWORD=otra-contrasena-larga
-```
-
-> El `.env` está en `.gitignore`: nunca se sube al repositorio.
-
-### 2. Levantar PostgreSQL, Prometheus y Grafana
+Si usas valores de PostgreSQL distintos de los predeterminados, exporta también `POSTGRES_DB`, `POSTGRES_USER` y `POSTGRES_PORT` antes de iniciar Maven. El backend local escucha en el puerto `8080` por defecto. En otra terminal, inicia Angular con su proxy de desarrollo hacia esa API.
 
 ```powershell
-docker compose up -d
-docker compose ps        # espera a que postgres esté "healthy"
+Set-Location frontend
+npm ci
+npm start
 ```
 
-| Servicio | URL | Acceso |
-|---|---|---|
-| PostgreSQL | `localhost:5432` | usuario `nominarix`, contraseña `POSTGRES_PASSWORD` |
-| Prometheus | http://localhost:9090 | scrapea `host.docker.internal:8080/actuator/prometheus` cada 5 s |
-| Grafana | http://localhost:3000 | usuario `admin`, contraseña `GRAFANA_PASSWORD` |
+Abre http://localhost:4200. Si ya hay un backend o frontend de Compose usando esos puertos, para esos dos servicios antes de iniciar los procesos locales.
 
-### 3. Arrancar la aplicación
-
-Spring Boot **no lee el `.env`**, así que hay que definir la contraseña en el entorno antes de arrancar:
+### Pruebas y análisis de calidad
 
 ```powershell
-$env:JAVA_HOME = "C:\Program Files\Java\jdk-21.0.12"
-$env:POSTGRES_PASSWORD = "una-contrasena-larga"   # la misma que en .env
+# Desde la raíz
+mvn verify
 
-mvn clean package -DskipTests
-java -jar target/nominarix-batch-1.0.0-SNAPSHOT.jar
+# Desde frontend/
+npm ci
+npm run test:coverage
+npm run build
 ```
 
-Flyway aplica automáticamente las migraciones `V1` y `V2` al arrancar.
+- **Backend.** JUnit y MockMvc cubren dominio y API. Testcontainers ejecuta las pruebas de integración de Spring Batch y SQL sobre PostgreSQL, con Docker disponible para Maven. JaCoCo comprueba los umbrales configurados de líneas y ramas en `verify` (100 % en ambos casos). El informe queda en `target/site/jacoco/index.html`.
+- **Frontend.** Jasmine y Karma ejecutan las pruebas con ChromeHeadless. Si Chrome está en una ruta no estándar, configura `CHROME_BIN`. El comando con cobertura aplica los umbrales de `frontend/karma.conf.js` y genera el HTML en `frontend/coverage/nominarix-frontend/index.html` y LCOV en `frontend/coverage/lcov.info`.
+- **SonarQube.** Requiere una instancia aparte. [sonar-project.properties](sonar-project.properties) referencia JaCoCo y LCOV. Genera ambos informes antes del análisis y configura `SONAR_HOST_URL` y `SONAR_TOKEN` en el entorno antes de ejecutar `sonar-scanner` desde la raíz.
 
-### 4. Consola Angular
+### Dónde tocar el código
 
-```powershell
-cd frontend
-npm install
-npm start                         # http://localhost:4200 (proxy /api → localhost:8080)
-```
+| Cambio | Directorio o fichero |
+| --- | --- |
+| Endpoints y respuestas de error | [api/](src/main/java/com/nominarix/api) |
+| Modos, chunks, skips y retries | [BatchConfig.java](src/main/java/com/nominarix/batch/config/BatchConfig.java) |
+| Reglas de negocio, importes y clave de nómina | [domain/service/](src/main/java/com/nominarix/domain/service) |
+| Escritura y contadores de inserción | [IdempotentPayrollWriter.java](src/main/java/com/nominarix/batch/writer/IdempotentPayrollWriter.java) |
+| Consultas y auditoría | [PayrollQueryService.java](src/main/java/com/nominarix/query/PayrollQueryService.java) |
+| Esquema de base de datos | [db/migration/](src/main/resources/db/migration). Añade una nueva migración versionada para los cambios de esquema. |
+| Consola y acceso a la API desde Angular | [frontend/src/app/](frontend/src/app) |
+| Dashboard, datasource y scraping | [docker/](docker) |
 
-Para ejecutarla en contenedor, con Nginx en el puerto 4200:
+## Solución de problemas
 
-```powershell
-docker compose up -d --build frontend
-```
-
----
-
-## 🔌 API
-
-Base: `http://localhost:8080/api/v1`. Los errores se devuelven como `application/problem+json` (RFC 7807).
-
-### Ingesta y ejecución
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `POST` | `/datasets/generate?format=CSV&count=100000&invalidRate=0.03&period=2026-12` | Genera un dataset sintético en `input-dir` |
-| `POST` | `/datasets/upload` | Sube un `.csv` o `.json` (multipart, máx. 100 MB). Devuelve SHA-256 y aviso de reproceso |
-| `POST` | `/jobs/payroll` | Lanza el job sobre un fichero de `input-dir`. `executionMode`: `SEQUENTIAL` (por defecto) o `PARALLEL` |
-
-### Estado y diagnóstico
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `GET` | `/jobs?page=0&size=20` | Historial paginado con métricas de negocio |
-| `GET` | `/jobs/{id}` | Estado, modo, métricas (`insertedCount`, `duplicateCount`, `skippedCount`) y steps |
-| `GET` | `/jobs/{id}/errors/summary?samples=3` | Errores agrupados por código, con conteo y muestras |
-| `GET` | `/jobs/{id}/errors/export-csv` | CSV de errores para corregir y reprocesar |
-| `GET` | `/jobs/{id}/error-report` | Informe PDF de errores |
-
-### Auditoría
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `GET` | `/payrolls?period=YYYY-MM&employeeId=…&page=0&size=20` | Nóminas persistidas (IBAN oculto, NIF enmascarado) |
-
-### Ejemplo de flujo completo
-
-```powershell
-# 1. Generar 100.000 registros con un 3 % de errores
-curl -X POST "http://localhost:8080/api/v1/datasets/generate?format=CSV&count=100000&invalidRate=0.03&period=2026-12"
-
-# 2. Lanzar el job en paralelo
-curl -X POST "http://localhost:8080/api/v1/jobs/payroll" `
-  -H "Content-Type: application/json" `
-  -d '{"inputFile":"payroll-100000.csv","inputFormat":"CSV","executionMode":"PARALLEL"}'
-
-# 3. Ver métricas exactas (sustituye {id} por el id devuelto)
-curl "http://localhost:8080/api/v1/jobs/{id}"
-
-# 4. Diagnosticar los errores
-curl "http://localhost:8080/api/v1/jobs/{id}/errors/summary?samples=3"
-```
-
-Para subir un fichero propio, en vez de generarlo:
-
-```powershell
-curl -F "file=@mis-nominas.csv" http://localhost:8080/api/v1/datasets/upload
-```
-
-La respuesta incluye `fileName` para lanzar el job y `alreadyProcessed` con `previousJobExecutionId` si ese contenido ya se procesó.
-
-### Códigos de error habituales
-
-| Código | Significado |
-|---|---|
-| `READ_PARSE_ERROR` | La línea o el objeto no se puede leer |
-| `INVALID_IBAN` | IBAN con formato no válido |
-| `INVALID_TAX_ID` | NIF no válido |
-| `INVALID_BASE_SALARY` | Salario base fuera de los topes |
-| `INVALID_CONTRACT_TYPE` | Tipo de contrato desconocido |
-| `WRITE_ERROR` | El registro no se pudo persistir |
-
----
-
-## 📊 Observabilidad
-
-**Métricas Micrometer** en `/actuator/prometheus`:
-
-- `nominarix_records_processed_total`
-- `nominarix_records_inserted_total`
-- `nominarix_records_duplicates_total` (etiqueta `mode`)
-- `nominarix_records_skipped_total` (etiqueta `phase`)
-- `spring_batch_*` y `hikaricp_*`
-
-**Dashboard «Nominarix - Batch Observability»** (ya provisionado en Grafana):
-
-- KPIs de registros procesados, omitidos, duración media y jobs activos.
-- Throughput y latencia por chunk, memoria heap y pool HikariCP.
-- Insertados frente a duplicados (ratio de idempotencia) y omitidos por fase.
-- Comparativa `SEQUENTIAL` frente a `PARALLEL`.
-
----
-
-## 🧪 Tests y calidad
-
-```powershell
-mvn verify                                  # tests + JaCoCo + puerta de calidad
-cd frontend; npm run test:coverage          # tests Angular + cobertura
-```
-
-| Capa | Herramienta | Umbral (el build falla si baja) |
-|---|---|---|
-| Backend (Java) | JaCoCo (`check` en `verify`) | Líneas 100 % · ramas 100 % |
-| Frontend (TypeScript) | Karma + Istanbul | Sentencias, líneas, funciones y ramas 100 % |
-
-**Estado actual:** 100 % de cobertura en backend y frontend, y SonarQube lo confirma.
-
-**Lo único excluido** son los puntos de entrada que arrancan la aplicación, porque no son testables sin levantar el contenedor completo: `NominarixApplication.main` y `frontend/src/main.ts`. No se excluye ninguna clase de lógica de negocio.
-
-**Tipos de test:**
-
-- **Integración real:** `PayrollJobIntegrationTest` y `PayrollQueryIntegrationTest` ejecutan SQL y el job completo sobre PostgreSQL con Testcontainers.
-- **Controladores:** MockMvc en modo standalone.
-- **Dominio:** validador, calculadora y claves de idempotencia, con tests unitarios.
-- **Lectores y listeners:** con ficheros temporales cuando hace falta.
-- **Frontend:** servicios con `HttpTestingController` y componentes con sus manejadores.
-
-Si una rama nueva no tiene cobertura, el build falla. Es intencionado: la cobertura no puede bajar sin que nadie lo note.
-
-### SonarQube
-
-SonarQube corre en Docker en `http://localhost:9000`. La configuración está en `sonar-project.properties` y el token **nunca** se versiona: se lee de `.env`.
-
-1. En SonarQube: **My Account → Security → Generate Tokens**.
-2. Añade a `.env`:
-   ```ini
-   SONAR_TOKEN=squ_xxxxxxxxxxxxxxxx
-   SONAR_HOST_URL=http://localhost:9000
-   ```
-3. Genera la cobertura de Java y ejecuta el escáner desde la raíz:
-   ```powershell
-   mvn verify
-   docker run --rm --env-file .env -e SONAR_HOST_URL=http://host.docker.internal:9000 -v "${PWD}:/usr/src" sonarsource/sonar-scanner-cli
-   ```
-
-`-e SONAR_HOST_URL` sobrescribe la URL de `.env` porque dentro del contenedor `localhost` no apunta al host.
-
----
-
-## 🩹 Solución de problemas
-
-**Testcontainers no conecta con Docker** (`Could not find a valid Docker environment`, HTTP 400)
-Docker Desktop responde a la CLI, pero Testcontainers 1.20.x negocia una versión de API antigua y el daemon actual (Docker 29) exige al menos la 1.44. Solución aplicada: `testcontainers.version` a **1.21.4** en `pom.xml`. `DOCKER_API_VERSION` no sirve con la versión anterior.
-
-**La aplicación no arranca: `Connection to localhost:5432 refused`**
-PostgreSQL no está levantado. Ejecuta `docker compose up -d postgres` y espera a que esté `healthy`.
-
-**La aplicación no conecta con PostgreSQL (error de autenticación o de placeholder sin resolver)**
-Falta `POSTGRES_PASSWORD` en el entorno del proceso Java. Spring no lee el `.env`: defínela con `$env:POSTGRES_PASSWORD` antes de `java -jar`.
-
-**`docker compose` se queja de `POSTGRES_PASSWORD` o `GRAFANA_PASSWORD`**
-Son obligatorias. Defínelas en `.env` (ver [Configurar las credenciales](#1-configurar-las-credenciales)).
-
-**`mvn test` falla con `Java 25 (69) is not supported by the current version of Byte Buddy`**
-Mockito no soporta todavía Java 25. Apunta `JAVA_HOME` a un JDK 21 (el que usa el proyecto) antes de ejecutar Maven.
-
----
-
-## 🛠️ Guía de mantenimiento
-
-| Quiero… | Dónde |
-|---|---|
-| Cambiar tramos de IRPF o tasas de Seguridad Social | `IRPF_BRACKETS` y las constantes `SS_*` en `PayrollCalculator.java` |
-| Cambiar topes salariales o formatos | Constantes en `PayrollValidator.java` |
-| Ajustar chunk, skips, reintentos o paralelismo | `NOMINARIX_CHUNK_SIZE`, `NOMINARIX_SKIP_LIMIT`, `nominarix.batch.retry-limit` y `NOMINARIX_CONCURRENCY` en `.env` o `application.yml` |
-| Añadir un cambio de esquema | Nuevo fichero `V<n>__descripcion.sql` en `src/main/resources/db/migration`. Nunca modifiques una migración ya aplicada |
-
----
-
-<div align="center">
-
-Distribuido bajo la **Licencia MIT** · Parte del portfolio [FULLSTACK](https://github.com/xilefvm/FULLSTACK)
-
-<sub>Mantenido por **Fèlix**.</sub>
-
-</div>
+| Síntoma | Qué comprobar |
+| --- | --- |
+| Compose pide `POSTGRES_PASSWORD` o `GRAFANA_PASSWORD` | Confirma que `.env` está junto a `docker-compose.yml` y que ambas variables tienen valor. Ejecuta `docker compose config --quiet` para validar sin imprimir la configuración interpolada. |
+| La API tarda en arrancar o devuelve 502 al abrir la consola | Revisa `docker compose ps`, `docker compose logs backend postgres` y `/actuator/health`. |
+| `localhost` agota el tiempo de espera en Windows | Prueba el mismo puerto con `127.0.0.1` para comprobar el acceso por IPv4. |
+| El backend local rechaza la conexión a PostgreSQL | Comprueba que `postgres` está saludable, el puerto local coincide con el publicado y Java recibe la contraseña en su entorno. |
+| La subida devuelve 413 | Revisa el tamaño total de la petición multipart. Nginx y Spring limitan la petición a 100 MB. |
+| El PDF devuelve 404 | Comprueba el estado de `generateErrorReportStep` y que el fichero siga presente en `data/reports/`. |
+| Un lote grande supera el presupuesto de omisiones | Consulta el estado del paso y el resumen de errores, y ajusta la tasa de filas inválidas del generador o corrige el fichero. |
+| Testcontainers no encuentra Docker | Comprueba `docker info` desde la terminal en la que ejecutas Maven. El proyecto fija Testcontainers 1.21.4. |

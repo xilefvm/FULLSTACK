@@ -60,6 +60,10 @@ public class PayrollValidator {
         if (isBlank(record.fullName()) || record.fullName().trim().length() < 3) {
             throw error("INVALID_FULL_NAME", "Nombre completo obligatorio (mínimo 3 caracteres)", record, raw);
         }
+        String name = record.fullName().trim();
+        if (name.codePointCount(0, name.length()) > 150 || name.indexOf(0) >= 0) {
+            throw error("INVALID_FULL_NAME", "Nombre completo no válido (máximo 150 caracteres)", record, raw);
+        }
     }
 
     private ContractType validatePeriodAndContract(PayrollInputRecord record, String raw) {
@@ -70,6 +74,10 @@ public class PayrollValidator {
             YearMonth.parse(record.payrollPeriod().trim());
         } catch (DateTimeParseException ex) {
             throw error("INVALID_PERIOD", "payrollPeriod debe tener formato YYYY-MM: " + record.payrollPeriod(), record, raw);
+        }
+
+        if (record.payrollPeriod().trim().length() != 7) {
+            throw error("INVALID_PERIOD", "payrollPeriod debe tener formato YYYY-MM", record, raw);
         }
 
         if (isBlank(record.contractType())) {

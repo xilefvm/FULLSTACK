@@ -20,6 +20,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Gestiona los ficheros de entrada de nóminas: subida segura, huella SHA-256 y auditoría.
@@ -62,6 +63,8 @@ public class DatasetFileService {
             ON CONFLICT (sha256_hash) DO UPDATE SET
                 last_job_execution_id = EXCLUDED.last_job_execution_id,
                 file_name = EXCLUDED.file_name
+            WHERE payroll_file_audit.last_job_execution_id IS NULL
+               OR payroll_file_audit.last_job_execution_id < EXCLUDED.last_job_execution_id
             """;
 
     private final PayrollProperties properties;
@@ -121,8 +124,8 @@ public class DatasetFileService {
         }
 
         String sha = HexFormat.of().formatHex(digest.digest());
-        String finalName = LocalDateTime.now().format(STAMP) + "-" + safeName;
-        Files.move(partFile, inputDir.resolve(finalName), StandardCopyOption.REPLACE_EXISTING);
+        String finalName = LocalDateTime.now().format(STAMP) + "-" + UUID.randomUUID() + "-" + safeName;
+        Files.move(partFile, inputDir.resolve(finalName));
 
         Long previous = previousJobFor(sha).orElse(null);
         jdbcTemplate.update(INSERT_AUDIT_SQL, finalName, sha, size);

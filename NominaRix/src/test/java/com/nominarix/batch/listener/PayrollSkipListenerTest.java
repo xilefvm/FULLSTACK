@@ -102,11 +102,12 @@ class PayrollSkipListenerTest {
     }
 
     @Test
-    void exceptionWithoutMessageIsRecordedWithANullMessage() {
+    void exceptionWithoutMessageIsRecordedWithFallbackDetail() {
         listener.onSkipInWrite(null, new IllegalStateException((String) null));
 
         assertThat(skipped("WRITE")).isEqualTo(1.0);
-        assertThat(JdbcInvocations.updates(jdbc)).hasSize(1);
+        assertThat(JdbcInvocations.parameters(JdbcInvocations.updates(jdbc).get(0)))
+                .element(6).isEqualTo("Error sin detalle");
     }
 
     @Test

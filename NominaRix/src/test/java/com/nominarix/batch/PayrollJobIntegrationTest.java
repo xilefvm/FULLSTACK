@@ -30,6 +30,7 @@ class PayrollJobIntegrationTest {
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
     @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("jobLauncher")
     private JobLauncher jobLauncher;
 
     @Autowired
@@ -40,6 +41,24 @@ class PayrollJobIntegrationTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void failedLoadStillGeneratesReportAndLeavesJobFailed() throws Exception {
+        Path malformedJson = Files.writeString(tempDir.resolve("malformed.json"), "{\"not\": \"an array\"}");
+        JobParameters params = new JobParametersBuilder()
+                .addString("inputFile", malformedJson.toString())
+                .addString("inputFormat", "JSON")
+                .toJobParameters();
+
+        JobExecution execution = jobLauncher.run(payrollProcessingJob, params);
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(execution.getStepExecutions())
+                .anySatisfy(step -> {
+                    assertThat(step.getStepName()).isEqualTo("generateErrorReportStep");
+                    assertThat(step.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+                });
+    }
 
     @Test
     void shouldProcessValidRecordsSkipInvalidOnesEnsureIdempotencyAndGeneratePdfReport() throws Exception {
