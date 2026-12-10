@@ -1,7 +1,5 @@
 <div align="center">
 
-  <img src="docs/fullstack-portada.png" alt="FULLSTACK · Procesamiento de datos y consolas de operación. Flujo de entrada, proceso y resultado." width="100%" />
-
   <h1>FULLSTACK · Procesamiento de Datos y Consolas de Operación</h1>
   <p><strong>Flujo completo de entrada, validación, procesamiento por lotes y observabilidad en tiempo real.</strong></p>
 
