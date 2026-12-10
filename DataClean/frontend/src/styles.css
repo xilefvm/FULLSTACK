@@ -34,7 +34,7 @@ button:hover,.button:hover{filter:brightness(.91)}button:disabled{opacity:.6;cur
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 16px}
 .metrics div{background:#f4f7fb;border-radius:8px;padding:9px;min-width:0}
 dt{font-size:12px;color:var(--muted)}dd{font-size:clamp(18px,3vw,28px);font-weight:720;margin:0;overflow-wrap:anywhere}
-.message{color:#285a43;font-size:14px;overflow-wrap:anywhere}.message:empty{display:none}.error{color:#a22532}
+.message{color:#285a43;font-size:14px;overflow-wrap:anywhere}.message:empty{display:none}.error{color:#a22532}.warning{color:#7a4b00;background:#fff6e0;border-radius:6px;padding:8px 10px}
 .actions{justify-content:flex-start}
 .check{display:flex;align-items:center;gap:8px}.check input{width:auto}
 .column-editor{display:grid;gap:10px;min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px}

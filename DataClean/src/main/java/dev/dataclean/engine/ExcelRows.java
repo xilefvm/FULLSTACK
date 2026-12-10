@@ -5,7 +5,9 @@ import dev.dataclean.engine.DatasetValidator.Rows;
 import org.apache.poi.ooxml.POIXMLException;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.ByteArrayInputStream;
@@ -32,6 +34,17 @@ final class ExcelRows {
         }
     }
 
+    /** Legacy binary workbooks (.xls). Same sheet, header and formula rules as XLSX. */
+    static void readLegacy(byte[] payload, String sheetName, Rows rows) {
+        try (var workbook = new HSSFWorkbook(new ByteArrayInputStream(payload))) {
+            readSheet(workbook, sheetName, rows);
+        } catch (InvalidDataset e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw new InvalidDataset("Malformed or unsupported XLS workbook");
+        }
+    }
+
     private static void checkArchiveSize(byte[] payload) throws IOException {
         try (var zip = new ZipInputStream(new ByteArrayInputStream(payload))) {
             int entries = 0;
@@ -49,7 +62,7 @@ final class ExcelRows {
         }
     }
 
-    private static void readSheet(XSSFWorkbook workbook, String sheetName, Rows rows) {
+    private static void readSheet(Workbook workbook, String sheetName, Rows rows) {
         if (workbook.getNumberOfSheets() == 0) throw new InvalidDataset("XLSX has no sheets");
         var sheet = sheetName == null ? workbook.getSheetAt(0) : workbook.getSheet(sheetName);
         if (sheet == null) throw new InvalidDataset("Requested XLSX sheet does not exist");

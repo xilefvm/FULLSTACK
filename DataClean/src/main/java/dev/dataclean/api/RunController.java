@@ -60,13 +60,14 @@ class RunController {
                                       @RequestParam(defaultValue = "false") boolean retainRecords,
                                       @RequestPart MultipartFile file) throws IOException {
         if (file.isEmpty()) throw new ResponseStatusException(BAD_REQUEST, "Dataset file is empty");
-        if (sheet != null && (format != DatasetFormat.XLSX || sheet.isBlank()
+        boolean spreadsheet = format == DatasetFormat.XLSX || format == DatasetFormat.XLS;
+        if (sheet != null && (!spreadsheet || sheet.isBlank()
                 || sheet.length() > 31 || sheet.indexOf(0) >= 0)) {
-            throw new ResponseStatusException(BAD_REQUEST, "Sheet must be a valid XLSX sheet name");
+            throw new ResponseStatusException(BAD_REQUEST, "Sheet must be a valid Excel sheet name");
         }
-        if (schemas.find(schemaName, schemaVersion).isEmpty()) {
-            throw new ResponseStatusException(NOT_FOUND, "Schema version not found");
-        }
+        var schema = schemas.find(schemaName, schemaVersion)
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Schema version not found"));
+        requireUsable(schema, format);
         UUID id = runs.submit(schemaName, schemaVersion, file.getBytes(), format, sheet, retainRecords);
         return ResponseEntity.accepted().location(URI.create("/api/runs/" + id)).body(new Submission(id));
     }
@@ -86,6 +87,19 @@ class RunController {
     List<Issue> preview(@PathVariable UUID id, @RequestParam(defaultValue = "20") int limit) {
         requireCompleted(id);
         return runs.preview(id, checkedLimit(limit));
+    }
+
+    private static final java.util.regex.Pattern XML_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9._-]*");
+
+    /** Rejects a file format that the schema cannot describe, before the file is accepted for processing. */
+    private static void requireUsable(dev.dataclean.schema.SchemaDefinition schema, DatasetFormat format) {
+        if (format == DatasetFormat.FIXED_WIDTH && schema.columns().stream().anyMatch(column -> column.start() == null)) {
+            throw new dev.dataclean.RuleViolation("Fixed-width files need a start and length on every column");
+        }
+        if (format == DatasetFormat.XML && schema.columns().stream()
+                .anyMatch(column -> !XML_NAME.matcher(column.name()).matches())) {
+            throw new dev.dataclean.RuleViolation("XML files need column names that are valid XML element names");
+        }
     }
 
     private int checkedLimit(int limit) {

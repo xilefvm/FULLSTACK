@@ -25,7 +25,7 @@ public class RunStore {
     private static final String SELECT_RUN = """
             SELECT id, schema_name, schema_version, state, submitted_at, finished_at,
                    total_rows, invalid_rows, error, input_format, sheet_name, records_expires_at, attempt_started_at,
-                   parent_run_id
+                   parent_run_id, ignored_columns::text
             FROM validation_run
             """;
 
@@ -34,7 +34,8 @@ public class RunStore {
     public record Run(UUID id, String schemaName, int schemaVersion, State state,
                       OffsetDateTime submittedAt, OffsetDateTime finishedAt,
                       Long totalRows, Long invalidRows, String error, DatasetFormat format, String sheet,
-                      OffsetDateTime recordsExpiresAt, OffsetDateTime attemptStartedAt, UUID parentRunId) {}
+                      OffsetDateTime recordsExpiresAt, OffsetDateTime attemptStartedAt, UUID parentRunId,
+                      List<String> ignoredColumns) {}
     public record Input(String schemaName, int schemaVersion, byte[] payload, DatasetFormat format, String sheet,
                         boolean retainRecords) {}
 
@@ -84,7 +85,12 @@ public class RunStore {
         return statement.query(RunStore::mapRun).list();
     }
 
+    private static final ObjectMapper COLUMN_LIST = new ObjectMapper();
+
     private static Run mapRun(ResultSet rs, int rowNum) throws SQLException {
+        String ignored = rs.getString("ignored_columns");
+        List<String> ignoredColumns = ignored == null ? List.of()
+                : List.of(COLUMN_LIST.readValue(ignored, String[].class));
         return new Run(rs.getObject("id", UUID.class),
                 rs.getString("schema_name"), rs.getInt("schema_version"), State.valueOf(rs.getString("state")),
                 rs.getObject("submitted_at", OffsetDateTime.class),
@@ -92,7 +98,8 @@ public class RunStore {
                 rs.getObject("total_rows", Long.class), rs.getObject("invalid_rows", Long.class),
                 rs.getString("error"), DatasetFormat.valueOf(rs.getString("input_format")),
                 rs.getString("sheet_name"), rs.getObject("records_expires_at", OffsetDateTime.class),
-                rs.getObject("attempt_started_at", OffsetDateTime.class), rs.getObject("parent_run_id", UUID.class));
+                rs.getObject("attempt_started_at", OffsetDateTime.class), rs.getObject("parent_run_id", UUID.class),
+                ignoredColumns);
     }
 
     public List<Issue> preview(UUID id, int limit) {
@@ -107,6 +114,7 @@ public class RunStore {
     public List<UUID> pending() {
         return jdbc.sql("""
                 SELECT id FROM validation_run WHERE state IN ('QUEUED', 'RUNNING')
+                  AND (launch_retry_at IS NULL OR launch_retry_at <= clock_timestamp())
                 ORDER BY submitted_at, id LIMIT 64
                 """).query(UUID.class).list();
     }
@@ -162,10 +170,11 @@ public class RunStore {
     public void complete(UUID id, Summary summary) {
         jdbc.sql("""
                 UPDATE validation_run SET state = 'COMPLETED', finished_at = clock_timestamp(),
-                    total_rows = ?, invalid_rows = ?, payload = ''::bytea,
+                    total_rows = ?, invalid_rows = ?, ignored_columns = CAST(? AS jsonb), payload = ''::bytea,
                     records_expires_at = CASE WHEN retain_records THEN clock_timestamp() + interval '7 days' END
                 WHERE id = ?
-                """).params(summary.totalRows(), summary.invalidRows(), id).update();
+                """).params(summary.totalRows(), summary.invalidRows(),
+                        json.writeValueAsString(summary.ignoredColumns()), id).update();
     }
 
     public void insertRecords(UUID id, List<ValidatedRecord> records) {
@@ -218,6 +227,25 @@ public class RunStore {
             String data = rs.getString(2);
             sink.accept(valid ? data : "{\"row\":" + rs.getLong(1) + ",\"data\":" + data + "}");
         });
+    }
+
+    /**
+     * Records a launch that could not start the job. The run goes back to QUEUED for another attempt
+     * until it has failed {@code maxAttempts} times, then it becomes FAILED. Each retry waits
+     * {@code delaySeconds} times the number of failures so far.
+     */
+    public void launchFailed(UUID id, int maxAttempts, long delaySeconds, String message) {
+        jdbc.sql("""
+                UPDATE validation_run SET launch_failures = launch_failures + 1,
+                    state = CASE WHEN launch_failures + 1 >= ? THEN 'FAILED' ELSE 'QUEUED' END,
+                    launch_retry_at = CASE WHEN launch_failures + 1 >= ? THEN NULL
+                        ELSE clock_timestamp() + make_interval(secs => CAST(? AS double precision) * (launch_failures + 1)) END,
+                    finished_at = CASE WHEN launch_failures + 1 >= ? THEN now() END,
+                    error = CASE WHEN launch_failures + 1 >= ? THEN ? END,
+                    payload = CASE WHEN launch_failures + 1 >= ? THEN ''::bytea ELSE payload END
+                WHERE id = ? AND state = 'RUNNING'
+                """).params(maxAttempts, maxAttempts, delaySeconds, maxAttempts, maxAttempts, message, maxAttempts, id)
+                .update();
     }
 
     public void fail(UUID id, String message) {

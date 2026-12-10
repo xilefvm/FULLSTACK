@@ -1,5 +1,7 @@
 package dev.dataclean.schema;
 
+import dev.dataclean.RuleViolation;
+
 import java.util.List;
 import java.util.Optional;
 
@@ -20,7 +22,7 @@ public class SchemaStore {
 
     public boolean create(String name, int version, SchemaDefinition definition) {
         SchemaDefinition.requireName(name);
-        if (version < 1) throw new IllegalArgumentException("Version must be positive");
+        if (version < 1) throw new RuleViolation("Version must be positive");
         return jdbc.sql("""
                 INSERT INTO schema_version(name, version, definition) VALUES (?, ?, CAST(? AS jsonb))
                 ON CONFLICT (name, version) DO NOTHING

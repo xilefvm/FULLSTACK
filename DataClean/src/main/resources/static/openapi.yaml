@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: DataClean
   version: 1.0.0
-  description: Versioned CSV, JSONL and XLSX validation with asynchronous runs and downloadable issue reports.
+  description: Versioned CSV, JSONL, JSON, XML, XLSX, XLS and fixed-width validation with asynchronous runs and downloadable issue reports.
 servers:
   - url: /
 paths:
@@ -116,8 +116,8 @@ paths:
                 sheet:
                   type: string
                   maxLength: 31
-                  description: XLSX sheet name. Omit to read the first sheet.
-                file: {type: string, format: binary, description: CSV or JSONL in UTF-8 or Excel XLSX up to 20 MiB}
+                  description: XLSX or XLS sheet name. Omit to read the first sheet.
+                file: {type: string, format: binary, description: CSV, JSON, JSONL, XML, fixed-width text or Excel (XLSX/XLS) up to 20 MiB}
       responses:
         '202':
           description: Run queued
@@ -275,7 +275,7 @@ components:
             relatedRow: {type: [integer, 'null'], format: int64}
     DatasetFormat:
       type: string
-      enum: [CSV, JSONL, XLSX]
+      enum: [CSV, JSONL, JSON, XML, XLSX, XLS, FIXED_WIDTH]
       default: CSV
     Schema:
       type: object
@@ -285,6 +285,11 @@ components:
           type: string
           enum: [",", ";", "\t"]
           default: ","
+          description: Declared delimiter. If the CSV header only fits the schema with another allowed delimiter, that one is used.
+        ignoreExtraColumns:
+          type: boolean
+          default: false
+          description: Skip file columns (or JSONL properties) that are not in the schema and report them in Run.ignoredColumns instead of failing.
         columns:
           type: array
           minItems: 1
@@ -294,7 +299,11 @@ components:
       type: object
       required: [name, type]
       properties:
-        name: {type: string, pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$'}
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: May contain accents and spaces. No outer spaces or control characters. Header matching ignores outer spaces and, when unambiguous, letter case.
         type: {type: string, enum: [STRING, INTEGER, DECIMAL, DATE, BOOLEAN]}
         required: {type: boolean, default: false}
         minLength: {type: [integer, 'null'], minimum: 0, maximum: 100000}
@@ -325,6 +334,16 @@ components:
           type: [string, 'null']
           enum: [",", ".", null]
           description: Decimal input convention used to suggest conversion to a dot.
+        start:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 10000
+          description: 1-based position of the value in fixed-width files. Requires length.
+        length:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 10000
+          description: Number of characters of the value in fixed-width files. Requires start.
     Run:
       type: object
       required: [id, schemaName, schemaVersion, state, submittedAt, format]
@@ -343,3 +362,8 @@ components:
         recordsExpiresAt: {type: [string, 'null'], format: date-time}
         attemptStartedAt: {type: [string, 'null'], format: date-time}
         parentRunId: {type: [string, 'null'], format: uuid}
+        ignoredColumns:
+          type: array
+          maxItems: 100
+          items: {type: string}
+          description: File columns skipped because the schema sets ignoreExtraColumns. Empty otherwise.

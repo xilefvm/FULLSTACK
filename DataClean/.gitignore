@@ -13,7 +13,6 @@
 .idea/
 .vscode/
 *.iml
-.github
 
 # Tooling and local agent state
 .claude-flow/

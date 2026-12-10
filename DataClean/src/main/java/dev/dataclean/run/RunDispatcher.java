@@ -14,23 +14,28 @@ import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 @Component
 @ConditionalOnProperty(name = "dataclean.worker.enabled", havingValue = "true", matchIfMissing = true)
 class RunDispatcher {
+    static final int MAX_LAUNCH_ATTEMPTS = 3;
     private static final Logger LOG = LoggerFactory.getLogger(RunDispatcher.class);
     private final DataSource dataSource;
     private final RunStore runs;
     private final JobOperator operator;
     private final Job validateCsvJob;
+    private final long launchRetrySeconds;
 
-    RunDispatcher(DataSource dataSource, RunStore runs, JobOperator operator, Job validateCsvJob) {
+    RunDispatcher(DataSource dataSource, RunStore runs, JobOperator operator, Job validateCsvJob,
+                  @Value("${dataclean.launch-retry-seconds:5}") long launchRetrySeconds) {
         this.dataSource = dataSource;
         this.runs = runs;
         this.operator = operator;
         this.validateCsvJob = validateCsvJob;
+        this.launchRetrySeconds = launchRetrySeconds;
     }
 
     @Scheduled(fixedDelayString = "${dataclean.poll-ms}")
@@ -75,7 +80,9 @@ class RunDispatcher {
             runs.fail(id, error);
             LOG.warn("Validation run {} finished with batch status {}", id, execution.getStatus());
         } catch (Exception e) {
+            // Retried on later polls; after MAX_LAUNCH_ATTEMPTS the run fails so it cannot block the queue.
             LOG.error("Unable to launch validation run {}", id, e);
+            runs.launchFailed(id, MAX_LAUNCH_ATTEMPTS, launchRetrySeconds, "Validation could not be launched");
         }
     }
 }

@@ -24,6 +24,7 @@ server:
     include-message: never
 dataclean:
   poll-ms: 500
+  launch-retry-seconds: 5
   worker:
     enabled: true
 management:

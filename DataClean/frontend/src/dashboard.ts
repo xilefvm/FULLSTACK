@@ -1,8 +1,22 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
-import { Component, DestroyRef, WritableSignal, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, WritableSignal, computed, inject, linkedSignal, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { parseObject, draftFromCsv, draftFromJsonl, readText } from './draft';
+import { translate } from './messages';
 
-type Format = 'CSV' | 'JSONL' | 'XLSX';
+type Format = 'CSV' | 'JSONL' | 'JSON' | 'XML' | 'XLSX' | 'XLS' | 'FIXED_WIDTH';
+const formats: Format[] = ['CSV', 'JSONL', 'JSON', 'XML', 'XLSX', 'XLS', 'FIXED_WIDTH'];
+/** Extensions that select a format; .txt is ambiguous (CSV or fixed width), so it keeps the current choice. */
+const formatByExtension: Record<string, Format> = {
+  csv: 'CSV', jsonl: 'JSONL', json: 'JSON', xml: 'XML', xlsx: 'XLSX', xls: 'XLS', dat: 'FIXED_WIDTH',
+};
+
+/** Formats whose columns cannot be inferred from the first rows of the file. */
+function draftUnsupported(format: Format): string {
+  if (format === 'FIXED_WIDTH') return 'Para ancho fijo define las columnas y sus posiciones en «Esquemas versionados».';
+  if (format === 'XLSX' || format === 'XLS') return 'Para Excel, guarda la hoja como CSV o define las columnas en «Esquemas versionados».';
+  return 'Para este formato define las columnas en «Esquemas versionados».';
+}
 type State = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
 interface Run {
   id: string;
@@ -16,6 +30,7 @@ interface Run {
   error: string | null;
   recordsExpiresAt?: string | null;
   parentRunId?: string | null;
+  ignoredColumns?: string[];
 }
 interface Issue {
   row: number;
@@ -40,53 +55,17 @@ interface Message {
 const labels: Record<State, string> = {
   QUEUED: 'En cola', RUNNING: 'Procesando', COMPLETED: 'Completada', FAILED: 'Fallida',
 };
-const starterSchema = {
+const demoSchema = {
   delimiter: ',',
-  columns: [{name: 'id', type: 'INTEGER', required: true}],
+  columns: [
+    {name: 'id', type: 'INTEGER', required: true},
+    {name: 'name', type: 'STRING', required: true, maxLength: 80},
+    {name: 'country', type: 'STRING', required: true, allowedValues: ['ES', 'PT']},
+    {name: 'registered', type: 'DATE'},
+  ],
 };
+const demoCsv = 'id,name,country,registered\n1,Ana,ES,2026-10-01\nx,"Pérez, Luis",FR,2026-02-30\n3,,PT,\n4,María,PT,2026-11-23\n';
 const emptyMessage: Message = {text: '', error: false};
-const uuidPattern = /^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
-const serverMessages: Record<string, string> = {
-  'Dataset file is empty': 'El archivo está vacío.',
-  'Run not found': 'No se encontró la ejecución.',
-  'Schema version not found': 'No se encontró el esquema o la versión.',
-  'Results are available after successful processing': 'Los resultados solo están disponibles tras una validación completada.',
-  'This schema version is immutable': 'La versión ya existe con una definición diferente.',
-  'Retained rows have expired': 'Las filas conservadas han caducado.',
-  'Names must start with a letter and use up to 64 ASCII letters, digits, underscores or hyphens':
-    'El nombre debe empezar por una letra y usar hasta 64 letras ASCII, dígitos, guiones bajos o guiones.',
-  'Header does not match the schema': 'La cabecera no coincide con el esquema.',
-  'Malformed UTF-8 CSV or invalid header': 'El CSV no es UTF-8 válido o su cabecera no es correcta.',
-  'Malformed UTF-8 JSONL': 'El JSONL no es UTF-8 válido.',
-  'Malformed or unsupported XLSX workbook': 'El libro Excel está dañado o no es compatible.',
-  'XLSX has no sheets': 'El libro Excel no contiene hojas.',
-  'Requested XLSX sheet does not exist': 'La hoja indicada no existe en el libro.',
-  'XLSX must have a header on row 1': 'La fila 1 de la hoja debe contener la cabecera.',
-  'XLSX header must contain column names as text': 'Las cabeceras de Excel deben ser texto.',
-  'XLSX contains too many ZIP entries': 'El libro Excel contiene demasiadas entradas.',
-  'XLSX exceeds 32 MiB after decompression': 'El libro Excel supera 32 MiB descomprimidos.',
-  'Validation could not be completed': 'La validación no pudo completarse.',
-};
-const serverPatterns: [RegExp, string][] = [
-  [/^Malformed JSON on line (\d+)$/, 'JSON mal formado en la línea $1.'],
-  [/^Expected a JSON object on line (\d+)$/, 'La línea $1 no es un objeto JSON.'],
-  [/^XLSX formula on worksheet row (\d+)$/, 'Hay una fórmula en la fila $1 de Excel. Conviértela en valor antes de cargar el archivo.'],
-];
-function missingSchema(name: string, version: string): string {
-  return `No existe la versión ${name} v${version}. Guárdala en Esquemas, elígela en Versiones registradas ` +
-    '(el nombre distingue mayúsculas).';
-}
-
-/** Maps server messages (English) to Spanish; unknown messages get the fallback. */
-function translate(detail: string | null | undefined, fallback: string): string {
-  if (!detail) return fallback;
-  if (serverMessages[detail]) return serverMessages[detail];
-  for (const [pattern, text] of serverPatterns) {
-    const match = pattern.exec(detail);
-    if (match) return text.replace('$1', match[1]);
-  }
-  return fallback;
-}
 
 @Component({
   selector: 'dataclean-app',
@@ -99,11 +78,19 @@ export class Dashboard {
   private historyToken = 0;
 
   readonly schemaPattern = String.raw`[A-Za-z][A-Za-z0-9_\-]{0,63}`;
-  readonly definition = signal(JSON.stringify(starterSchema, null, 2));
+  readonly definition = signal(JSON.stringify(demoSchema, null, 2));
+  /** Text currently in the JSON editor, including unsaved typing. */
+  readonly definitionText = linkedSignal(() => this.definition());
+  readonly definitionObject = computed(() => parseObject(this.definitionText()));
+  readonly definitionValid = computed(() => this.definitionObject() !== null);
+  readonly ignoreExtra = computed(() => this.definitionObject()?.['ignoreExtraColumns'] === true);
   readonly format = signal<Format>('CSV');
   readonly fileName = signal('');
-  readonly uploadName = signal('');
+  readonly uploadName = signal('customers');
   readonly uploadVersion = signal('1');
+  readonly schemaFormName = signal('customers');
+  readonly schemaFormVersion = signal('1');
+  private selectedFile: File | null = null;
   readonly uploadBusy = signal(false);
   readonly schemaBusy = signal(false);
   readonly uploadMessage = signal(emptyMessage);
@@ -126,6 +113,7 @@ export class Dashboard {
   readonly columnTypes = ['STRING', 'INTEGER', 'DECIMAL', 'DATE', 'BOOLEAN'];
   readonly versions = signal<SchemaVersion[]>([]);
   readonly versionsError = signal('');
+  readonly versionsLoaded = signal(false);
   private versionToken = 0;
   private readonly dateFormat = new Intl.DateTimeFormat('es', {dateStyle: 'short', timeStyle: 'short'});
   readonly status = computed(() => {
@@ -142,8 +130,6 @@ export class Dashboard {
   constructor() {
     void this.loadHistory();
     void this.loadVersions();
-    const saved = new URLSearchParams(location.search).get('run');
-    if (saved && uuidPattern.test(saved)) this.watch(saved);
     inject(DestroyRef).onDestroy(() => {
       ++this.lookupToken;
       ++this.historyToken;
@@ -153,13 +139,59 @@ export class Dashboard {
   }
 
   selectFile(file: File | null | undefined) {
+    this.selectedFile = file ?? null;
     this.fileName.set(file?.name ?? '');
-    const extension = file?.name.split('.').pop()?.toUpperCase();
-    if (extension) this.changeFormat(extension);
+    const extension = file?.name.split('.').pop()?.toLowerCase() ?? '';
+    const detected = formatByExtension[extension];
+    if (detected) this.format.set(detected);
+  }
+
+  /** Builds a draft schema from the selected file's header and first rows, for the user to review and save. */
+  async schemaFromFile() {
+    const file = this.selectedFile;
+    if (!file) {
+      this.uploadMessage.set({text: 'Selecciona primero un archivo.', error: true});
+      return;
+    }
+    if (this.format() !== 'CSV' && this.format() !== 'JSONL') {
+      this.uploadMessage.set({text: draftUnsupported(this.format()), error: true});
+      return;
+    }
+    try {
+      const limit = 256 * 1024;
+      const text = await readText(file.slice(0, limit));
+      const draft = this.format() === 'JSONL' ? draftFromJsonl(text) : draftFromCsv(text, file.size > limit);
+      const base = file.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^[^A-Za-z]+/, '');
+      const name = (base || 'esquema').slice(0, 64);
+      const version = String(await this.nextVersion(name));
+      this.visual.set(null);
+      this.definition.set(JSON.stringify(draft, null, 2));
+      this.schemaFormName.set(name);
+      this.schemaFormVersion.set(version);
+      this.schemaMessage.set({text: `Borrador creado con ${draft.columns.length} columnas. Revisa tipos y obligatoriedad y pulsa «Guardar versión».`, error: false});
+      this.uploadMessage.set(emptyMessage);
+      document.getElementById('esquemas')?.scrollIntoView({behavior: 'smooth'});
+    } catch (error) {
+      this.uploadMessage.set({text: error instanceof Error ? error.message : 'No se pudo leer el archivo.', error: true});
+    }
+  }
+
+  setIgnoreExtra(checked: boolean) {
+    const current = this.definitionObject();
+    if (!current) {
+      this.schemaMessage.set({text: 'Corrige la definición JSON antes de cambiar esta opción.', error: true});
+      return;
+    }
+    const parsed = {...current};
+    if (checked) parsed['ignoreExtraColumns'] = true;
+    else delete parsed['ignoreExtraColumns'];
+    const value = JSON.stringify(parsed, null, 2);
+    this.definition.set(value);
+    this.definitionText.set(value);
   }
 
   changeFormat(value: string) {
-    if (value === 'CSV' || value === 'JSONL' || value === 'XLSX') this.format.set(value);
+    if ((formats as string[]).includes(value)) this.format.set(value as Format);
   }
 
   metric(value?: number | null) {
@@ -221,11 +253,15 @@ export class Dashboard {
     this.visual.update(columns => columns?.filter((_, position) => position !== index) ?? null);
   }
 
-  applyVisual(input: HTMLTextAreaElement) {
-    const parsed = JSON.parse(input.value);
-    const value = JSON.stringify({...parsed, columns: this.visual()}, null, 2);
-    input.value = value;
+  applyVisual() {
+    const current = this.definitionObject();
+    if (!current) {
+      this.schemaMessage.set({text: 'Corrige la definición JSON antes de usar el editor visual.', error: true});
+      return;
+    }
+    const value = JSON.stringify({...current, columns: this.visual()}, null, 2);
     this.definition.set(value);
+    this.definitionText.set(value);
     this.visual.set(null);
   }
 
@@ -267,7 +303,10 @@ export class Dashboard {
     try {
       const params = new HttpParams().set('prefix', prefix);
       const versions = await firstValueFrom(this.http.get<SchemaVersion[]>('/api/schemas', {params}));
-      if (token === this.versionToken) this.versions.set(versions);
+      if (token === this.versionToken) {
+        this.versions.set(versions);
+        this.versionsLoaded.set(true);
+      }
     } catch (error) {
       if (token === this.versionToken) this.versionsError.set(this.describe(error));
     }
@@ -317,6 +356,8 @@ export class Dashboard {
       }
       await firstValueFrom(this.http.put(this.schemaPath(name, version), body));
       void this.loadVersions();
+      this.schemaFormName.set(name);
+      this.schemaFormVersion.set(version);
       this.uploadName.set(name);
       this.uploadVersion.set(version);
       return 'Versión disponible para validar archivos.';
@@ -326,10 +367,7 @@ export class Dashboard {
   load(name: HTMLInputElement, version: HTMLInputElement) {
     if (!name.reportValidity() || !version.reportValidity()) return;
     return this.perform(this.schemaBusy, this.schemaMessage, async () => {
-      const data = await firstValueFrom(this.http.get(this.schemaPath(name.value, version.value))).catch((error: unknown) => {
-        if (error instanceof HttpErrorResponse && error.status === 404) throw new Error(missingSchema(name.value, version.value));
-        throw error;
-      });
+      const data = await firstValueFrom(this.http.get(this.schemaPath(name.value, version.value)));
       this.definition.set(JSON.stringify(data, null, 2));
       return 'Versión cargada.';
     });
@@ -338,6 +376,19 @@ export class Dashboard {
   submit(event: Event, form: HTMLFormElement) {
     event.preventDefault();
     return this.perform(this.uploadBusy, this.uploadMessage, () => this.send(new FormData(form)));
+  }
+
+  demo() {
+    return this.perform(this.uploadBusy, this.uploadMessage, async () => {
+      await firstValueFrom(this.http.put(this.schemaPath('customers', '1'), demoSchema));
+      void this.loadVersions();
+      const data = new FormData();
+      data.set('schemaName', 'customers');
+      data.set('schemaVersion', '1');
+      data.set('format', 'CSV');
+      data.set('file', new File([demoCsv], 'customers.csv', {type: 'text/csv'}));
+      return this.send(data);
+    });
   }
 
   lookup(event: Event, id: string) {
@@ -351,12 +402,16 @@ export class Dashboard {
     if (file.size > 20 * 1024 * 1024) throw new Error('El archivo supera los 20 MiB.');
     const sheet = data.get('sheet');
     if (typeof sheet !== 'string' || !sheet.trim()) data.delete('sheet');
-    const name = String(data.get('schemaName') ?? '');
-    const version = String(data.get('schemaVersion') ?? '');
-    const {id} = await firstValueFrom(this.http.post<{id: string}>('/api/runs', data)).catch((error: unknown) => {
-      if (error instanceof HttpErrorResponse && error.status === 404) throw new Error(missingSchema(name, version));
+    let id: string;
+    try {
+      ({id} = await firstValueFrom(this.http.post<{id: string}>('/api/runs', data)));
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 404) {
+        throw new Error(`El esquema «${data.get('schemaName')}» v${data.get('schemaVersion')} no está registrado. `
+          + 'Guárdalo con «Guardar versión» en «Esquemas versionados» o pulsa «Ejecutar ejemplo».');
+      }
       throw error;
-    });
+    }
     this.watch(id);
     void this.loadHistory();
     return 'Archivo aceptado. Consulta su estado en Resultados.';
@@ -366,8 +421,6 @@ export class Dashboard {
     const token = ++this.lookupToken;
     clearTimeout(this.timer);
     this.runId.set(id);
-    // Keep the run in the URL so a page reload reopens the same results.
-    history.replaceState(history.state, '', `?run=${encodeURIComponent(id)}${location.hash}`);
     this.run.set(null);
     this.runError.set('');
     this.issues.set(null);
@@ -384,7 +437,9 @@ export class Dashboard {
       if (token !== this.lookupToken) return;
       this.run.set(run);
       if (run.parentRunId && !this.original()) void this.loadOriginal(run.parentRunId, token);
-      if (run.state === 'FAILED') this.runError.set(translate(run.error, 'La validación ha fallado.'));
+      if (run.state === 'FAILED') {
+        this.runError.set(run.error ? translate(run.error) || run.error : 'La validación ha fallado.');
+      }
       if (run.state === 'QUEUED' || run.state === 'RUNNING') {
         this.timer = setTimeout(() => void this.refresh(id, token), 800);
       } else {
@@ -414,6 +469,14 @@ export class Dashboard {
     }
   }
 
+  /** Next free version for a schema name. Names sort so the exact name comes first, newest version first. */
+  private async nextVersion(name: string): Promise<number> {
+    const params = new HttpParams().set('prefix', name).set('limit', '100');
+    const versions = await firstValueFrom(this.http.get<SchemaVersion[]>('/api/schemas', {params}));
+    const used = versions.filter(entry => entry.name === name).map(entry => entry.version);
+    return used.length ? Math.max(...used) + 1 : 1;
+  }
+
   private schemaPath(name: string, version: string) {
     return `/api/schemas/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`;
   }
@@ -438,9 +501,11 @@ export class Dashboard {
       400: 'Revisa los datos enviados.',
       404: 'No se encontró el esquema o la ejecución.',
       409: 'La versión ya existe con una definición diferente.',
+      410: 'Las filas conservadas han caducado.',
       413: 'El archivo supera el límite de carga.',
+      422: 'No se puede procesar la solicitud.',
     };
-    const detail = typeof error.error?.detail === 'string' ? error.error.detail : null;
-    return translate(detail, fallback[error.status] || `Error HTTP ${error.status}.`);
+    const detail = typeof error.error?.detail === 'string' ? error.error.detail : '';
+    return (detail && translate(detail)) || fallback[error.status] || `Error HTTP ${error.status}.`;
   }
 }

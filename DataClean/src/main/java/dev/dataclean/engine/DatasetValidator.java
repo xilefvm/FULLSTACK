@@ -1,11 +1,17 @@
 package dev.dataclean.engine;
 
+import dev.dataclean.RuleViolation;
+
 import dev.dataclean.schema.SchemaDefinition;
 import dev.dataclean.schema.SchemaDefinition.Column;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.DuplicateHeaderMode;
 import org.springframework.stereotype.Component;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -52,7 +58,15 @@ public class DatasetValidator {
             this(row, index, column, code, null);
         }
     }
-    public record Summary(long totalRows, long invalidRows) {}
+    public record Summary(long totalRows, long invalidRows, List<String> ignoredColumns) {
+        public Summary(long totalRows, long invalidRows) {
+            this(totalRows, invalidRows, List.of());
+        }
+
+        public Summary {
+            ignoredColumns = ignoredColumns == null ? List.of() : List.copyOf(ignoredColumns);
+        }
+    }
     public record ValidatedRecord(long row, boolean valid, Object data) {}
 
     public static class InvalidDataset extends RuntimeException {
@@ -68,13 +82,133 @@ public class DatasetValidator {
 
     public Summary validate(byte[] payload, DatasetFormat format, String sheet, SchemaDefinition schema,
                             Consumer<Issue> issues, Consumer<ValidatedRecord> records) {
-        var rows = new Rows(schema.columns(), issues, records);
+        var rows = new Rows(schema.columns(), schema.ignoresExtraColumns(), issues, records);
         switch (format) {
             case CSV -> readCsv(payload, schema.delimiter(), rows);
             case JSONL -> readJsonl(payload, rows);
+            case JSON -> readJsonArray(payload, rows);
+            case XML -> readXml(payload, rows);
+            case FIXED_WIDTH -> readFixedWidth(payload, schema.columns(), rows);
             case XLSX -> ExcelRows.read(payload, sheet, rows);
+            case XLS -> ExcelRows.readLegacy(payload, sheet, rows);
         }
-        return new Summary(rows.total, rows.invalid);
+        return new Summary(rows.total, rows.invalid, List.copyOf(rows.ignored));
+    }
+
+    private static int bomOffset(byte[] payload) {
+        return Arrays.equals(payload, 0, Math.min(3, payload.length), UTF8_BOM, 0, 3) ? 3 : 0;
+    }
+
+    /** Fixed-width files have no header: each column is read from its declared position, in characters. */
+    private void readFixedWidth(byte[] payload, List<Column> columns, Rows rows) {
+        var byName = new HashMap<String, Column>();
+        int width = 0;
+        for (Column column : columns) {
+            if (column.start() == null) {
+                throw new InvalidDataset("Fixed-width format requires a start and length on every column");
+            }
+            byName.put(column.name(), column);
+            width = Math.max(width, column.start() + column.length() - 1);
+        }
+        final int lineWidth = width;
+        for (String line : decodeText(payload).split("\r?\n", -1)) {
+            if (line.isBlank()) continue;
+            if (line.stripTrailing().length() > lineWidth) {
+                rows.columnCount(() -> line);
+                continue;
+            }
+            rows.accept(name -> {
+                Column column = byName.get(name);
+                int from = Math.min(column.start() - 1, line.length());
+                return line.substring(from, Math.min(line.length(), from + column.length()));
+            });
+        }
+    }
+
+    private void readJsonArray(byte[] payload, Rows rows) {
+        JsonNode root;
+        try {
+            root = JSON_LINES.readTree(new ByteArrayInputStream(payload, bomOffset(payload),
+                    payload.length - bomOffset(payload)));
+        } catch (JacksonException e) {
+            throw new InvalidDataset("Malformed JSON array");
+        }
+        if (root == null || !root.isArray()) throw new InvalidDataset("Expected a JSON array of objects");
+        long position = 0;
+        for (JsonNode record : root) {
+            position++;
+            if (!record.isObject()) throw new InvalidDataset("Expected a JSON object at array position " + position);
+            acceptJsonObject(record, rows);
+        }
+    }
+
+    /**
+     * XML layout: the root element holds one element per record, and each record holds one element per field.
+     * Parsed as a stream, with DTDs and external entities disabled.
+     */
+    private void readXml(byte[] payload, Rows rows) {
+        XMLStreamReader reader = null;
+        try {
+            var factory = XMLInputFactory.newFactory();
+            factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+            reader = factory.createXMLStreamReader(new ByteArrayInputStream(payload));
+            int depth = 0;
+            Map<String, String> record = null;
+            String field = null;
+            StringBuilder text = null;
+            while (reader.hasNext()) {
+                switch (reader.next()) {
+                    case XMLStreamConstants.START_ELEMENT -> {
+                        depth++;
+                        if (depth == 2) record = new LinkedHashMap<>();
+                        else if (depth == 3) {
+                            field = reader.getLocalName();
+                            text = new StringBuilder();
+                        } else if (depth > 3) throw new InvalidDataset("XML records nest more than two levels deep");
+                    }
+                    case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> {
+                        if (text != null) text.append(reader.getText());
+                    }
+                    case XMLStreamConstants.END_ELEMENT -> {
+                        if (depth == 3) {
+                            record.put(field, text.toString());
+                            field = null;
+                            text = null;
+                        } else if (depth == 2) {
+                            acceptRecord(record, rows);
+                            record = null;
+                        }
+                        depth--;
+                    }
+                    default -> { }
+                }
+            }
+        } catch (XMLStreamException | IllegalStateException e) {
+            throw new InvalidDataset("Malformed XML");
+        } finally {
+            closeQuietly(reader);
+        }
+    }
+
+    private static void closeQuietly(XMLStreamReader reader) {
+        if (reader == null) return;
+        try {
+            reader.close();
+        } catch (XMLStreamException ignored) {
+            // The document has already been read; a failed close does not change the result.
+        }
+    }
+
+    private void acceptRecord(Map<String, String> record, Rows rows) {
+        if (!rows.names.containsAll(record.keySet())) {
+            if (!rows.ignoreExtra) {
+                rows.columnCount(() -> record);
+                return;
+            }
+            record.keySet().stream().filter(name -> !rows.names.contains(name)).forEach(rows::ignore);
+        }
+        rows.accept(name -> record.getOrDefault(name, ""), () -> record);
     }
 
     private static InputStreamReader utf8(byte[] payload) {
@@ -84,20 +218,82 @@ public class DatasetValidator {
     }
 
     private void readCsv(byte[] payload, char delimiter, Rows rows) {
-        var format = CSVFormat.RFC4180.builder()
-                .setDelimiter(delimiter)
-                .setHeader()
-                .setSkipHeaderRecord(true)
-                .setDuplicateHeaderMode(DuplicateHeaderMode.DISALLOW)
-                .get();
-        try (var reader = utf8(payload); var parser = CSVParser.parse(reader, format)) {
-            var positions = rows.header(parser.getHeaderNames());
+        String text = decodeText(payload);
+        var format = csvFormat(detectDelimiter(text, delimiter, rows));
+        try (var parser = CSVParser.parse(text, format)) {
+            var header = parser.getHeaderNames();
+            var positions = rows.header(header);
             for (var record : parser) {
-                if (record.size() != positions.size()) rows.columnCount(record::toList);
+                if (record.stream().allMatch(String::isBlank)) continue;
+                if (record.size() != header.size()) rows.columnCount(record::toList);
                 else rows.accept(name -> record.get(positions.get(name)));
             }
         } catch (IOException | UncheckedIOException | IllegalArgumentException e) {
             throw new InvalidDataset("Malformed UTF-8 CSV or invalid header");
+        }
+    }
+
+    private static CSVFormat csvFormat(char delimiter) {
+        return CSVFormat.RFC4180.builder()
+                .setDelimiter(delimiter)
+                .setHeader()
+                .setSkipHeaderRecord(true)
+                .setIgnoreEmptyLines(true)
+                // Excel exports often end the header with a delimiter; empty names are reported (or ignored) later.
+                .setAllowMissingColumnNames(true)
+                .setDuplicateHeaderMode(DuplicateHeaderMode.ALLOW_EMPTY)
+                .get();
+    }
+
+    /**
+     * Spreadsheet exports often differ from the schema's delimiter (Excel in Spanish locales writes ';').
+     * Keep the declared delimiter when its header fits the schema, otherwise switch to the one that does.
+     */
+    private static char detectDelimiter(String text, char declared, Rows rows) {
+        int end = text.indexOf('\n');
+        String firstLine = end < 0 ? text : text.substring(0, end);
+        if (rows.headerMatches(splitHeader(firstLine, declared))) return declared;
+        for (char candidate : new char[]{',', ';', '\t', '|'}) {
+            if (candidate != declared && rows.headerMatches(splitHeader(firstLine, candidate))) return candidate;
+        }
+        // Nothing fits: if the declared delimiter does not split the header at all, use the one that does,
+        // so the error lists the file's real column names instead of one merged name.
+        if (splitHeader(firstLine, declared).size() > 1) return declared;
+        char best = declared;
+        int cells = 1;
+        for (char candidate : new char[]{',', ';', '\t', '|'}) {
+            int size = splitHeader(firstLine, candidate).size();
+            if (size > cells) {
+                best = candidate;
+                cells = size;
+            }
+        }
+        return best;
+    }
+
+    private static List<String> splitHeader(String line, char delimiter) {
+        try (var parser = CSVParser.parse(line, CSVFormat.RFC4180.builder().setDelimiter(delimiter).get())) {
+            var records = parser.getRecords();
+            return records.isEmpty() ? List.of() : records.getFirst().toList();
+        } catch (IOException | UncheckedIOException | IllegalArgumentException e) {
+            return List.of();
+        }
+    }
+
+    /** UTF-8 (with optional BOM) first; files saved by Excel on Windows are usually Windows-1252. */
+    private static String decodeText(byte[] payload) {
+        int offset = Arrays.equals(payload, 0, Math.min(3, payload.length), UTF8_BOM, 0, 3) ? 3 : 0;
+        var buffer = java.nio.ByteBuffer.wrap(payload, offset, payload.length - offset);
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(buffer).toString();
+        } catch (java.nio.charset.CharacterCodingException notUtf8) {
+            if (offset == 3) throw new InvalidDataset("Malformed UTF-8 CSV or invalid header");
+            try {
+                return java.nio.charset.Charset.forName("windows-1252").newDecoder()
+                        .decode(java.nio.ByteBuffer.wrap(payload)).toString();
+            } catch (java.nio.charset.CharacterCodingException e) {
+                throw new InvalidDataset("Malformed UTF-8 CSV or invalid header");
+            }
         }
     }
 
@@ -116,12 +312,22 @@ public class DatasetValidator {
                 } catch (JacksonException e) {
                     throw new InvalidDataset("Malformed JSON on line " + number);
                 }
-                if (!rows.names.containsAll(record.propertyNames())) rows.columnCount(() -> record);
-                else rows.accept(name -> jsonValue(record.get(name)), () -> record);
+                acceptJsonObject(record, rows);
             }
         } catch (IOException e) {
             throw new InvalidDataset("Malformed UTF-8 JSONL");
         }
+    }
+
+    private static void acceptJsonObject(JsonNode record, Rows rows) {
+        if (!rows.names.containsAll(record.propertyNames())) {
+            if (!rows.ignoreExtra) {
+                rows.columnCount(() -> record);
+                return;
+            }
+            record.propertyNames().stream().filter(name -> !rows.names.contains(name)).forEach(rows::ignore);
+        }
+        rows.accept(name -> jsonValue(record.get(name)), () -> record);
     }
 
     private static String jsonValue(JsonNode value) {
@@ -137,14 +343,18 @@ public class DatasetValidator {
     static final class Rows {
         private final List<Column> columns;
         private final Set<String> names;
+        private final boolean ignoreExtra;
+        /** File columns skipped because the schema allows extra columns; capped to keep the run summary small. */
+        private final Set<String> ignored = new java.util.LinkedHashSet<>();
         private final Consumer<Issue> issues;
         private final Consumer<ValidatedRecord> records;
         private final Map<String, Map<String, Long>> seen = new HashMap<>();
         private long total;
         private long invalid;
 
-        Rows(List<Column> columns, Consumer<Issue> issues, Consumer<ValidatedRecord> records) {
+        Rows(List<Column> columns, boolean ignoreExtra, Consumer<Issue> issues, Consumer<ValidatedRecord> records) {
             this.columns = columns;
+            this.ignoreExtra = ignoreExtra;
             this.issues = issues;
             this.records = records;
             names = columns.stream().map(Column::name).collect(Collectors.toSet());
@@ -154,12 +364,52 @@ public class DatasetValidator {
         }
 
         Map<String, Integer> header(List<String> header) {
-            if (header.size() != names.size() || !new HashSet<>(header).equals(names)) {
-                throw new InvalidDataset("Header does not match the schema");
-            }
             Map<String, Integer> positions = new HashMap<>();
-            for (int index = 0; index < header.size(); index++) positions.put(header.get(index), index);
+            var unexpected = new java.util.ArrayList<String>();
+            for (int index = 0; index < header.size(); index++) {
+                String cell = header.get(index) == null ? "" : header.get(index).strip();
+                String name = resolve(cell);
+                if (name == null && ignoreExtra) ignore(cell);
+                else if (name == null || positions.putIfAbsent(name, index) != null) unexpected.add(cell);
+            }
+            var missing = columns.stream().map(Column::name).filter(name -> !positions.containsKey(name)).toList();
+            if (!missing.isEmpty() || !unexpected.isEmpty()) {
+                var message = new StringBuilder("Header does not match the schema.");
+                if (!missing.isEmpty()) message.append(" Missing columns: ").append(list(missing)).append('.');
+                if (!unexpected.isEmpty()) message.append(" Unexpected columns: ").append(list(unexpected)).append('.');
+                throw new InvalidDataset(message.toString());
+            }
             return positions;
+        }
+
+        boolean headerMatches(List<String> header) {
+            if (ignoreExtra ? header.size() < names.size() : header.size() != names.size()) return false;
+            var found = new HashSet<String>();
+            for (String raw : header) {
+                String name = resolve(raw);
+                if (name == null && ignoreExtra) continue;
+                if (name == null || !found.add(name)) return false;
+            }
+            return found.size() == names.size();
+        }
+
+        void ignore(String name) {
+            if (ignored.size() < 100) ignored.add(name.isEmpty() ? "(vacía)" : name);
+        }
+
+        /** Header cells match a column ignoring outer spaces and, when unambiguous, letter case. */
+        private String resolve(String raw) {
+            if (raw == null) return null;
+            String value = raw.strip();
+            if (names.contains(value)) return value;
+            var matches = names.stream().filter(name -> name.equalsIgnoreCase(value)).toList();
+            return matches.size() == 1 ? matches.getFirst() : null;
+        }
+
+        private static String list(List<String> values) {
+            String shown = values.stream().limit(10).map(value -> value.isEmpty() ? "(vacía)" : value)
+                    .collect(Collectors.joining(", "));
+            return values.size() > 10 ? shown + " (+" + (values.size() - 10) + ")" : shown;
         }
 
         void columnCount(Supplier<Object> data) {
@@ -198,7 +448,7 @@ public class DatasetValidator {
     public void validateDefaults(SchemaDefinition schema) {
         for (var column : schema.columns()) {
             if (column.defaultValue() != null && failure(column.defaultValue(), column) != null) {
-                throw new IllegalArgumentException("Default value fails rules for column " + column.name());
+                throw new RuleViolation("Default value fails rules for column " + column.name());
             }
         }
     }

@@ -25,6 +25,16 @@
             "buildTarget": "dataclean:build",
             "proxyConfig": "proxy.conf.json"
           }
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "buildTarget": "dataclean:build",
+            "tsConfig": "tsconfig.spec.json",
+            "include": [
+              "src/**/*.spec.ts"
+            ]
+          }
         }
       }
     }

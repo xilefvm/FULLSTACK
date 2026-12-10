@@ -1,5 +1,7 @@
 package dev.dataclean.api;
 
+import dev.dataclean.RuleViolation;
+
 import dev.dataclean.schema.SchemaDefinition;
 import dev.dataclean.schema.SchemaStore;
 import dev.dataclean.engine.DatasetValidator;
@@ -27,7 +29,7 @@ class SchemaController {
     List<SchemaStore.Version> versions(@RequestParam(defaultValue = "") String prefix,
                                       @RequestParam(defaultValue = "50") int limit) {
         if (!prefix.isEmpty()) SchemaDefinition.requireName(prefix);
-        if (limit < 1 || limit > 100) throw new IllegalArgumentException("Limit must be between 1 and 100");
+        if (limit < 1 || limit > 100) throw new RuleViolation("Limit must be between 1 and 100");
         return schemas.versions(prefix, limit);
     }
 

@@ -94,6 +94,27 @@ class DataCleanIT {
     }
 
     @Test
+    void explainsWhichSchemaRuleWasBroken() throws Exception {
+        var invalid = put("/api/schemas/rules/versions/1", "{\"delimiter\":\":\",\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\"}]}");
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        assertThat(invalid.body()).contains("Delimiter must be comma, semicolon, tab or pipe");
+    }
+
+    @Test
+    void reportsIgnoredColumnsWhenTheSchemaAllowsExtraColumns() throws Exception {
+        String lenient = SCHEMA.replaceFirst("\\{", "{\"ignoreExtraColumns\":true,");
+        assertThat(put("/api/schemas/lenient/versions/1", lenient).statusCode()).isEqualTo(201);
+        assertThat(get("/api/schemas/lenient/versions/1").body()).contains("\"ignoreExtraColumns\":true");
+        String run = submit("lenient", 1, "id,region,notes\n1,ES,hello\n");
+        await().atMost(20, TimeUnit.SECONDS).untilAsserted(() -> {
+            var status = json.readTree(get(run).body());
+            assertThat(status.path("state").asString()).isEqualTo("COMPLETED");
+            assertThat(status.path("invalidRows").asInt()).isZero();
+            assertThat(status.path("ignoredColumns").get(0).asString()).isEqualTo("notes");
+        });
+    }
+
+    @Test
     void rollsBackIssuesAlreadyWrittenWhenCsvIsMalformed() throws Exception {
         var created = put("/api/schemas/badinput/versions/1", SCHEMA);
         assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
@@ -163,7 +184,8 @@ class DataCleanIT {
         await().atMost(20, TimeUnit.SECONDS).untilAsserted(() -> {
             var status = json.readTree(get(run).body());
             assertThat(status.path("state").asString()).isEqualTo("COMPLETED");
-            assertThat(status.path("totalRows").asInt()).isEqualTo(6);
+            // The two ",," lines are blank records and are skipped, so only four records are counted.
+            assertThat(status.path("totalRows").asInt()).isEqualTo(4);
             assertThat(status.path("invalidRows").asInt()).isEqualTo(3);
         });
         assertThat(get(run + "/issues.csv").body().lines()).containsExactly(
@@ -376,5 +398,65 @@ class DataCleanIT {
 
     private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
         return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void validatesEveryInputFormatWithTheSameRules() throws Exception {
+        assertThat(put("/api/schemas/people/versions/1", """
+                {"columns":[{"name":"id","type":"INTEGER","required":true},{"name":"name","type":"STRING"}]}
+                """).statusCode()).isEqualTo(201);
+        String xml = "<clientes><cliente><id>1</id><name>Ana</name></cliente>"
+                + "<cliente><id>x</id><name>Luis</name></cliente></clientes>";
+        String json = "[{\"id\":1,\"name\":\"Ana\"},{\"id\":\"x\",\"name\":\"Luis\"}]";
+        awaitReport(submit("people", 1, xml.getBytes(StandardCharsets.UTF_8), "XML", null), "2,id,TYPE");
+        awaitReport(submit("people", 1, json.getBytes(StandardCharsets.UTF_8), "JSON", null), "2,id,TYPE");
+
+        byte[] xls;
+        try (var workbook = new org.apache.poi.hssf.usermodel.HSSFWorkbook(); var out = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("Clientes");
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue("id");
+            header.createCell(1).setCellValue("name");
+            sheet.createRow(1).createCell(0).setCellValue(1);
+            sheet.getRow(1).createCell(1).setCellValue("Ana");
+            sheet.createRow(2).createCell(0).setCellValue("x");
+            sheet.getRow(2).createCell(1).setCellValue("Luis");
+            workbook.write(out);
+            xls = out.toByteArray();
+        }
+        awaitReport(submit("people", 1, xls, "XLS", "Clientes"), "2,id,TYPE");
+
+        assertThat(put("/api/schemas/layout/versions/1", """
+                {"columns":[{"name":"dni","type":"STRING","required":true,"start":1,"length":9},
+                            {"name":"importe","type":"DECIMAL","start":10,"length":8}]}
+                """).statusCode()).isEqualTo(201);
+        String fixed = "12345678A   12.50\n87654321B   1O.00\n";
+        awaitReport(submit("layout", 1, fixed.getBytes(StandardCharsets.UTF_8), "FIXED_WIDTH", null), "2,importe,TYPE");
+
+        assertThat(put("/api/schemas/spaced/versions/1", """
+                {"columns":[{"name":"Teléfono móvil","type":"STRING"}]}
+                """).statusCode()).isEqualTo(201);
+        assertThat(rejectedStatus("spaced", 1, "Teléfono móvil\n".getBytes(StandardCharsets.UTF_8), "XML")).isEqualTo(400);
+        assertThat(rejectedStatus("people", 1, "id\n1\n".getBytes(StandardCharsets.UTF_8), "FIXED_WIDTH")).isEqualTo(400);
+    }
+
+    private void awaitReport(String run, String... issueLines) throws Exception {
+        await().atMost(20, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(json.readTree(get(run).body()).path("state").asString()).isEqualTo("COMPLETED"));
+        assertThat(get(run + "/issues.csv").body()).isEqualTo("row,column,code\r\n"
+                + String.join("", java.util.Arrays.stream(issueLines).map(line -> line + "\r\n").toList()));
+    }
+
+    private int rejectedStatus(String name, int version, byte[] payload, String format) throws Exception {
+        String boundary = "dataclean-" + UUID.randomUUID();
+        String fields = field(boundary, "schemaName", name) + field(boundary, "schemaVersion", Integer.toString(version))
+                + field(boundary, "format", format);
+        String fileHeader = "--" + boundary
+                + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dataset\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n";
+        var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(fields + fileHeader),
+                HttpRequest.BodyPublishers.ofByteArray(payload), HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
+        return send(request("/api/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(body).build()).statusCode();
     }
 }

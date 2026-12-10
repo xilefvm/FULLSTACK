@@ -11,6 +11,7 @@
 <main>
   <header class="page-header">
     <div><h1>Validación de archivos</h1><p>Comprueba CSV, JSONL y Excel con un esquema versionado.</p></div>
+    <button class="secondary" type="button" (click)="demo()" [disabled]="uploadBusy()">Ejecutar ejemplo</button>
   </header>
   <div class="workspace">
     <section id="carga" class="panel">
@@ -19,8 +20,8 @@
         <label for="input-file" class="drop">
           <span class="upload-icon" aria-hidden="true">↑</span>
           <strong>{{ fileName() || 'Seleccionar archivo' }}</strong>
-          <small>CSV, JSONL o XLSX · hasta 20 MiB</small>
-          <input #file type="file" id="input-file" name="file" accept=".csv,.jsonl,.xlsx" required
+          <small>CSV, TXT, DAT, JSON, JSONL, XML, XLSX o XLS · hasta 20 MiB</small>
+          <input #file type="file" id="input-file" name="file" accept=".csv,.txt,.dat,.jsonl,.json,.xml,.xlsx,.xls" required
                  (change)="selectFile(file.files?.item(0))">
         </label>
         <div class="fields">
@@ -36,15 +37,16 @@
           </select>
         </label>
         <p class="message error" role="status">{{ versionsError() }}</p>
-        @if (!versions().length && !versionsError()) {
-          <p class="history-note">Aún no hay esquemas guardados. Crea uno en Esquemas.</p>
+        @if (versionsLoaded() && !versions().length && !versionsError()) {
+          <p class="message" role="status">Aún no hay versiones registradas. Guarda una en «Esquemas versionados» o pulsa «Ejecutar ejemplo».</p>
         }
         <label>Formato<select #formatSelect name="format" [value]="format()" (change)="changeFormat(formatSelect.value)">
-          <option value="CSV">CSV</option><option value="JSONL">JSONL</option><option value="XLSX">XLSX</option>
+          <option value="CSV">CSV (delimitado: , ; tabulador o |)</option><option value="JSONL">JSONL</option><option value="JSON">JSON (array de objetos)</option><option value="XML">XML</option><option value="XLSX">Excel (.xlsx)</option><option value="XLS">Excel antiguo (.xls)</option><option value="FIXED_WIDTH">Ancho fijo (.txt/.dat)</option>
         </select></label>
-        @if (format() === 'XLSX') {
+        @if (format() === 'XLSX' || format() === 'XLS') {
           <label>Hoja de Excel <small>(opcional)</small><input name="sheet" maxlength="31" placeholder="Primera hoja"></label>
         }
+        <button class="secondary" type="button" [disabled]="!fileName()" (click)="schemaFromFile()">Crear esquema a partir del archivo</button>
         <label class="check"><input type="checkbox" name="retainRecords" value="true"> Conservar filas para descarga durante 7 días</label>
         <button type="submit" [disabled]="uploadBusy()">Iniciar validación</button>
         <p class="message" role="status" [class.error]="uploadMessage().error">{{ uploadMessage().text }}</p>
@@ -70,6 +72,9 @@
             · Filas inválidas en la original: {{ metric(parent.invalidRows) }}
           }
         </p>
+      }
+      @if (run()?.state === 'COMPLETED' && run()?.ignoredColumns?.length) {
+        <p class="message warning" role="status">Aviso: se han ignorado columnas que no están en el esquema: {{ run()!.ignoredColumns!.join(', ') }}.</p>
       }
       @if (run()?.state === 'COMPLETED') {
         <a class="button" [href]="'/api/runs/' + runId() + '/issues.csv'">Descargar incidencias CSV</a>
@@ -167,10 +172,13 @@
     <h2>Esquemas versionados</h2>
     <form (submit)="save($event, schemaName.value, schemaVersion.value, definitionInput.value)">
       <div class="fields">
-        <label>Nombre<input #schemaName [pattern]="schemaPattern" required></label>
-        <label>Versión<input #schemaVersion type="number" min="1" max="2147483647" value="1" required></label>
+        <label>Nombre<input #schemaName [value]="schemaFormName()" (input)="schemaFormName.set(schemaName.value)" [pattern]="schemaPattern" required></label>
+        <label>Versión<input #schemaVersion type="number" min="1" max="2147483647" [value]="schemaFormVersion()" (input)="schemaFormVersion.set(schemaVersion.value)" required></label>
       </div>
-      <label>Definición JSON<textarea #definitionInput [value]="definition()" [readOnly]="visual() !== null" rows="8" spellcheck="false" required></textarea></label>
+      <p class="history-note">La definición se guarda en el servidor solo al pulsar «Guardar versión».</p>
+      <label>Definición JSON<textarea #definitionInput [value]="definition()" (input)="definitionText.set(definitionInput.value)" [readOnly]="visual() !== null" rows="8" spellcheck="false" required></textarea></label>
+      <label class="check"><input #ignoreExtraInput type="checkbox" name="ignoreExtra" [checked]="ignoreExtra()" [disabled]="visual() !== null || !definitionValid()"
+        (change)="setIgnoreExtra(ignoreExtraInput.checked)"> Ignorar columnas del archivo que no estén en el esquema (se mostrarán como aviso)</label>
       @if (visual(); as columns) {
         @for (column of columns; track $index; let i = $index) {
           <fieldset class="column-editor">
@@ -193,13 +201,17 @@
             @if (column['type'] === 'STRING') {
               <label class="check"><input #email type="checkbox" [checked]="column['format'] === 'EMAIL'" (change)="updateColumn(i, 'format', email.checked ? 'EMAIL' : null)"> Correo electrónico</label>
             }
+            <div class="fields">
+              <label>Posición inicial (ancho fijo)<input #startInput type="number" min="1" max="10000" [value]="field(column, 'start')" (input)="numericField(i, 'start', startInput.value)"></label>
+              <label>Longitud (ancho fijo)<input #lengthInput type="number" min="1" max="10000" [value]="field(column, 'length')" (input)="numericField(i, 'length', lengthInput.value)"></label>
+            </div>
             <label>Valor predeterminado<input #defaultValue [value]="field(column, 'defaultValue')" (input)="updateColumn(i, 'defaultValue', defaultValue.value || null)"></label>
             <button class="secondary" type="button" (click)="removeColumn(i)">Quitar columna</button>
           </fieldset>
         }
         <div class="actions">
           <button class="secondary" type="button" [disabled]="columns.length >= 100" (click)="addColumn()">Añadir columna</button>
-          <button type="button" [disabled]="!columns.length" (click)="applyVisual(definitionInput)">Usar estas columnas</button>
+          <button type="button" [disabled]="!columns.length" (click)="applyVisual()">Usar estas columnas</button>
           <button class="secondary" type="button" (click)="visual.set(null)">Cancelar edición</button>
         </div>
       } @else {
