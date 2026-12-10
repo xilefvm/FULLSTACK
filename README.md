@@ -1,64 +1,58 @@
-<h1 align="center">FULLSTACK</h1>
-<p align="center"><strong>Aplicaciones web para operar y supervisar procesos de datos</strong></p>
-<p align="center">De la carga de un fichero al resultado, con una consola para seguir cada ejecución.</p>
+# ![FULLSTACK · Procesamiento de datos y consolas de operación. Flujo de entrada, proceso y resultado.](docs/fullstack-portada.png)
+
+## Elige qué quieres probar
+
+### [DataClean](DataClean/README.md) · Validación de datos
+
+Carga un fichero, aplica un esquema y localiza las incidencias por fila y campo. Corrige los valores en el panel y vuelve a validar. La consola incluye un ejemplo para recorrer el flujo completo.
+
+### [NominaRix](NominaRix/README.md) · Procesamiento de nóminas
+
+Ejecuta un lote de nóminas, compara los modos secuencial y paralelo y revisa el resultado en el historial. La consola permite reprocesar lotes y descargar los informes generados.
 
 ---
 
-## Proyectos
+## Qué hay detrás del panel
 
-<table>
-  <thead>
-    <tr>
-      <th align="left" width="50%"><a href="DataClean/README.md">DataClean</a></th>
-      <th align="left" width="50%"><a href="NominaRix/README.md">NominaRix</a></th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><strong>Calidad y validación de datos</strong><br>Aplica reglas a los ficheros, localiza las filas con incidencias y corrige los datos antes de validarlos de nuevo.</td>
-      <td><strong>Procesamiento de nóminas</strong><br>Ejecuta lotes secuenciales o paralelos, consulta el historial y descarga informes de los resultados.</td>
-    </tr>
-    <tr>
-      <td><code>Validación asíncrona</code> · <code>Esquemas versionados</code></td>
-      <td><code>Reproceso</code> · <code>Auditoría</code> · <code>Observabilidad</code></td>
-    </tr>
-  </tbody>
-</table>
+**Angular** presenta los datos y el estado de cada ejecución. **Java, Spring Boot y Spring Batch** exponen la API y procesan los ficheros. **PostgreSQL** conserva los resultados y **Docker Compose** reúne los servicios de cada proyecto para ejecutarlos en local.
 
-## Stack compartido
+## Arranque local
 
-| Consola web | API y procesos | Almacenamiento | Entorno local |
-| :--- | :--- | :--- | :--- |
-| **Angular** · interfaz de operación | **Java · Spring Boot · Spring Batch** · API y trabajo por lotes | **PostgreSQL** · datos de la aplicación | **Docker Compose** · servicios del proyecto |
-
-Cada aplicación mantiene sus propias versiones y dependencias.
-
-## Ejecutar en local
-
-Con **Docker y Compose v2** en marcha, clona la colección y elige una de las dos carpetas.
+Con Docker y Compose v2 en marcha, clona la colección y entra en el proyecto elegido.
 
 ```bash
 git clone https://github.com/xilefvm/FULLSTACK.git
 cd FULLSTACK
 ```
 
-| Proyecto | Preparación en su carpeta | Consola por defecto |
-| :--- | :--- | :--- |
-| **DataClean** | Ejecuta `docker compose up --build -d`. En la consola, pulsa **Ejecutar ejemplo** para ver una validación. | `http://localhost:8080` |
-| **NominaRix** | Copia `.env.example` a `.env`, define `POSTGRES_PASSWORD` y `GRAFANA_PASSWORD` para el entorno local y ejecuta `docker compose up -d --build`. | `http://localhost:4200` |
-
-> [!NOTE]
-> DataClean y la API de NominaRix usan el puerto `8080` por defecto. Si los levantas a la vez, cambia el puerto de DataClean mediante `DATACLEAN_PORT` o el de NominaRix mediante `BACKEND_PORT` en el `.env` del proyecto correspondiente.
-
 <details>
-<summary><strong>Desarrollo y contribución</strong></summary>
+<summary><strong>Arrancar DataClean</strong> · <code>localhost:8080</code></summary>
 
-El código Java y la consola Angular viven en la carpeta de cada aplicación. Consulta su README para preparar el JDK y Node.js, ejecutar las pruebas y compilar los servicios que hayas modificado.
+```bash
+cd DataClean
+docker compose up --build -d
+```
 
-Antes de abrir un pull request, verifica el proyecto afectado y describe cómo reproducir el cambio. Mantén las contraseñas y los tokens en la configuración local.
+En la consola, pulsa **Ejecutar ejemplo** para inspeccionar las filas válidas y las incidencias del fichero de muestra.
 
 </details>
 
+<details>
+<summary><strong>Arrancar NominaRix</strong> · <code>localhost:4200</code></summary>
+
+Entra en `NominaRix`, copia `.env.example` a `.env` y define `POSTGRES_PASSWORD` y `GRAFANA_PASSWORD` para el entorno local.
+
+```bash
+docker compose up -d --build
+```
+
+Cuando la API responda en `http://localhost:8080/actuator/health`, abre la consola y lanza un lote con datos de prueba.
+
+</details>
+
+> [!NOTE]
+> Si ejecutas ambos proyectos a la vez, cambia el puerto de DataClean mediante `DATACLEAN_PORT` o el de la API de NominaRix mediante `BACKEND_PORT` en el `.env` correspondiente. Ambos usan `8080` de forma predeterminada.
+
 ---
 
-<p align="center"><sub>Mantenido por Fèlix · <a href="LICENSE">Licencia MIT</a></sub></p>
+<p align="center"><sub>Fèlix · <a href="LICENSE">Licencia MIT</a></sub></p>
