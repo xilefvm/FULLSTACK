@@ -1,97 +1,64 @@
-# 🚀 FULLSTACK
-
-### Portfolio de proyectos full stack
-
-Soluciones reales que combinan front-end y back-end. Cada proyecto vive en su propia carpeta, con su código, dependencias y documentación independientes.
-
-**`Licencia MIT`**
+<h1 align="center">FULLSTACK</h1>
+<p align="center"><strong>Aplicaciones web para operar y supervisar procesos de datos</strong></p>
+<p align="center">De la carga de un fichero al resultado, con una consola para seguir cada ejecución.</p>
 
 ---
 
-## 📌 Índice
+## Proyectos
 
-- [Proyectos](#-proyectos)
-- [Estructura del repositorio](#-estructura-del-repositorio)
-- [Inicio rápido](#-inicio-rápido)
-- [Convenciones](#-convenciones)
-- [Contribuir](#-contribuir)
-- [Licencia](#-licencia)
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="50%"><a href="DataClean/README.md">DataClean</a></th>
+      <th align="left" width="50%"><a href="NominaRix/README.md">NominaRix</a></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Calidad y validación de datos</strong><br>Aplica reglas a los ficheros, localiza las filas con incidencias y corrige los datos antes de validarlos de nuevo.</td>
+      <td><strong>Procesamiento de nóminas</strong><br>Ejecuta lotes secuenciales o paralelos, consulta el historial y descarga informes de los resultados.</td>
+    </tr>
+    <tr>
+      <td><code>Validación asíncrona</code> · <code>Esquemas versionados</code></td>
+      <td><code>Reproceso</code> · <code>Auditoría</code> · <code>Observabilidad</code></td>
+    </tr>
+  </tbody>
+</table>
 
----
+## Stack compartido
 
-## 🧭 Proyectos
+| Consola web | API y procesos | Almacenamiento | Entorno local |
+| :--- | :--- | :--- | :--- |
+| **Angular** · interfaz de operación | **Java · Spring Boot · Spring Batch** · API y trabajo por lotes | **PostgreSQL** · datos de la aplicación | **Docker Compose** · servicios del proyecto |
 
-| Proyecto | Descripción | Stack | Estado |
-|----------|-------------|-------|--------|
-| 🧹 [DataClean](./DataClean) | Limpieza y tratamiento de datos | — | ✅ Estable |
-| 💶 [NominaRix](./NominaRix) | Procesamiento batch de nóminas con auditoría, reproceso y consola de operaciones | Java 21 · Spring Boot 4 · Spring Batch · PostgreSQL · Angular 19 · Docker | ✅ Estable |
+Cada aplicación mantiene sus propias versiones y dependencias.
 
-> Cada proyecto nuevo añade una fila a esta tabla con su nombre, una línea de descripción, su stack y su estado (🚧 en desarrollo, ✅ estable, 🗄️ archivado). Los detalles técnicos de cada proyecto viven en su propio README.
+## Ejecutar en local
 
-### 💶 NominaRix, en resumen
-
-- **Batch de nóminas** con Spring Batch: lectura de CSV, validación, cálculo, escritura idempotente y reintentos.
-- **Consola Angular** para subir ficheros, lanzar ejecuciones (`SEQUENTIAL` / `PARALLEL`), seguir KPIs y revisar el historial.
-- **Base de datos versionada** con Flyway y **observabilidad** con Prometheus y Grafana.
-- **Calidad:** tests de backend y frontend, cobertura al 100 % y análisis continuo con SonarQube.
-
-Más detalles, arranque con Docker y configuración en [NominaRix/README.md](./NominaRix/README.md).
-
----
-
-## 🗂️ Estructura del repositorio
-
-```text
-FULLSTACK/
-├── DataClean/          # 🧹 Limpieza de datos
-│   └── README.md       # Documentación propia del proyecto
-├── NominaRix/          # 💶 Procesamiento batch de nóminas (Java + Angular)
-│   └── README.md       # Documentación propia del proyecto
-├── README.md           # Este archivo
-└── LICENSE             # MIT
-```
-
----
-
-## ⚡ Inicio rápido
+Con **Docker y Compose v2** en marcha, clona la colección y elige una de las dos carpetas.
 
 ```bash
-# 1. Clonar el repositorio
 git clone https://github.com/xilefvm/FULLSTACK.git
 cd FULLSTACK
-
-# 2. Entrar en el proyecto que quieras ejecutar
-cd NominaRix      # o cd DataClean
 ```
 
-Cada proyecto indica en su README los requisitos, la configuración y los pasos de ejecución. En NominaRix, las credenciales de base de datos y Grafana se definen en un `.env` local a partir de `.env.example`; nunca se versionan.
+| Proyecto | Preparación en su carpeta | Consola por defecto |
+| :--- | :--- | :--- |
+| **DataClean** | Ejecuta `docker compose up --build -d`. En la consola, pulsa **Ejecutar ejemplo** para ver una validación. | `http://localhost:8080` |
+| **NominaRix** | Copia `.env.example` a `.env`, define `POSTGRES_PASSWORD` y `GRAFANA_PASSWORD` para el entorno local y ejecuta `docker compose up -d --build`. | `http://localhost:4200` |
+
+> [!NOTE]
+> DataClean y la API de NominaRix usan el puerto `8080` por defecto. Si los levantas a la vez, cambia el puerto de DataClean mediante `DATACLEAN_PORT` o el de NominaRix mediante `BACKEND_PORT` en el `.env` del proyecto correspondiente.
+
+<details>
+<summary><strong>Desarrollo y contribución</strong></summary>
+
+El código Java y la consola Angular viven en la carpeta de cada aplicación. Consulta su README para preparar el JDK y Node.js, ejecutar las pruebas y compilar los servicios que hayas modificado.
+
+Antes de abrir un pull request, verifica el proyecto afectado y describe cómo reproducir el cambio. Mantén las contraseñas y los tokens en la configuración local.
+
+</details>
 
 ---
 
-## 📐 Convenciones
-
-- **Commits**: [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/), por ejemplo `feat: añade validación de entrada`.
-- **Ramas**: `feature/<descripción>`, `fix/<descripción>`, `docs/<descripción>`.
-- **Código**: nombres en inglés, comentarios en español cuando aporten contexto.
-- **Versiones**: [SemVer](https://semver.org/lang/es/) por proyecto.
-- **Secretos**: nunca se suben tokens ni contraseñas. Se pasan por variables de entorno o por un `.env` ignorado por git.
-
----
-
-## 🤝 Contribuir
-
-1. 🍴 Haz un fork del repositorio.
-2. 🌿 Crea una rama desde `main`: `git checkout -b feature/mi-cambio`.
-3. ✅ Comprueba que el proyecto afectado sigue funcionando (tests y build).
-4. 💾 Haz commit siguiendo las convenciones.
-5. 🚀 Abre un Pull Request con una descripción clara del cambio y cómo probarlo.
-
----
-
-## 📄 Licencia
-
-Distribuido bajo la **Licencia MIT**. Consulta el archivo [LICENSE](./LICENSE) para más detalles.
-
----
-
-<sub>Mantenido por **Fèlix**.</sub>
+<p align="center"><sub>Mantenido por Fèlix · <a href="LICENSE">Licencia MIT</a></sub></p>
