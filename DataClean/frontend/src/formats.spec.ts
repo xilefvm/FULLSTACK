@@ -30,6 +30,7 @@ describe('Dashboard format selection', () => {
     dashboard = TestBed.runInInjectionContext(() => new Dashboard());
     http.expectOne(request => request.url === '/api/runs').flush([]);
     http.expectOne(request => request.url === '/api/schemas').flush([]);
+    http.expectOne(request => request.url === '/api/me').flush({username: 'admin', roles: ['ADMIN']});
   });
 
   afterEach(() => http.verify());

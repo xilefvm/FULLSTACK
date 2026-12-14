@@ -31,7 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"dataclean.poll-ms=50", "dataclean.security.password=integration-test-password"})
+        properties = {"dataclean.poll-ms=50", "dataclean.security.password=integration-test-password",
+                "dataclean.security.uploader-username=uploader", "dataclean.security.uploader-password=uploader-test-password",
+                "dataclean.security.viewer-username=viewer", "dataclean.security.viewer-password=viewer-test-password"})
 class DataCleanIT {
     private static final String SCHEMA = """
             {"columns":[{"name":"id","type":"INTEGER","required":true},
@@ -395,7 +397,11 @@ class DataCleanIT {
     }
 
     private HttpRequest.Builder request(String path) {
-        String credentials = Base64.getEncoder().encodeToString("admin:integration-test-password".getBytes(StandardCharsets.UTF_8));
+        return requestAs("admin", "integration-test-password", path);
+    }
+
+    private HttpRequest.Builder requestAs(String user, String password, String path) {
+        String credentials = Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
         return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofSeconds(10))
                 .header("Authorization", "Basic " + credentials)
                 .header("X-Requested-With", "integration-test");
@@ -503,6 +509,11 @@ class DataCleanIT {
     }
 
     private HttpResponse<String> upload(String name, int version, byte[] payload, String format) throws Exception {
+        return uploadAs("admin", "integration-test-password", name, version, payload, format);
+    }
+
+    private HttpResponse<String> uploadAs(String user, String password, String name, int version, byte[] payload,
+                                          String format) throws Exception {
         String boundary = "dataclean-" + UUID.randomUUID();
         String fields = field(boundary, "schemaName", name) + field(boundary, "schemaVersion", Integer.toString(version))
                 + field(boundary, "format", format);
@@ -511,7 +522,7 @@ class DataCleanIT {
                 + "Content-Type: application/octet-stream\r\n\r\n";
         var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(fields + fileHeader),
                 HttpRequest.BodyPublishers.ofByteArray(payload), HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
-        return send(request("/api/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary)
+        return send(requestAs(user, password, "/api/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(body).build());
     }
 
@@ -529,5 +540,30 @@ class DataCleanIT {
 
         String run = submit("periods", 1, "start,end\n2026-01-01,2026-02-01\n2026-03-01,2026-02-01\n");
         awaitReport(run, "2,end,ORDER_VIOLATED");
+    }
+
+    @Test
+    void enforcesRolesOnWritesAndExposesTheCurrentUser() throws Exception {
+        var me = send(requestAs("viewer", "viewer-test-password", "/api/me").GET().build());
+        assertThat(me.statusCode()).isEqualTo(200);
+        assertThat(me.body()).contains("\"username\":\"viewer\"").contains("\"VIEWER\"");
+        assertThat(me.body()).doesNotContain("FACTOR_PASSWORD");
+
+        String schema = "{\"columns\":[{\"name\":\"id\",\"type\":\"INTEGER\"}]}";
+        var viewerWrite = send(requestAs("viewer", "viewer-test-password", "/api/schemas/roles/versions/1")
+                .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(schema)).build());
+        assertThat(viewerWrite.statusCode()).isEqualTo(403);
+        var uploaderWrite = send(requestAs("uploader", "uploader-test-password", "/api/schemas/roles/versions/1")
+                .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(schema)).build());
+        assertThat(uploaderWrite.statusCode()).isEqualTo(403);
+        assertThat(put("/api/schemas/roles/versions/1", schema).statusCode()).isEqualTo(201);
+
+        assertThat(uploadAs("viewer", "viewer-test-password", "roles", 1, "id\n1\n".getBytes(StandardCharsets.UTF_8), "CSV")
+                .statusCode()).isEqualTo(403);
+        var uploaded = uploadAs("uploader", "uploader-test-password", "roles", 1, "id\n2\n".getBytes(StandardCharsets.UTF_8), "CSV");
+        assertThat(uploaded.statusCode()).isEqualTo(202);
+        String location = uploaded.headers().firstValue("Location").orElseThrow();
+        assertThat(send(requestAs("viewer", "viewer-test-password", location).GET().build()).statusCode()).isEqualTo(200);
+        assertThat(send(requestAs("viewer", "wrong-password-value", "/api/me").GET().build()).statusCode()).isEqualTo(401);
     }
 }

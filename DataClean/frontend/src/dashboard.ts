@@ -48,6 +48,10 @@ interface Edit {
   column: string;
   value: string;
 }
+interface Me {
+  username: string;
+  roles: string[];
+}
 interface Message {
   text: string;
   error: boolean;
@@ -105,6 +109,15 @@ export class Dashboard {
   readonly correctionMessage = signal(emptyMessage);
   readonly original = signal<Run | null>(null);
   readonly visual = signal<Record<string, unknown>[] | null>(null);
+  /** Cross-column rules shown by the visual editor; saved in the definition's rules list. */
+  readonly visualRules = signal<Record<string, unknown>[]>([]);
+  /** Who is signed in and what they may do. Null until the server answers. */
+  readonly me = signal<Me | null>(null);
+  readonly canUpload = computed(() => {
+    const roles = this.me()?.roles ?? [];
+    return roles.includes('ADMIN') || roles.includes('UPLOADER');
+  });
+  readonly canManage = computed(() => this.me()?.roles.includes('ADMIN') ?? false);
   readonly history = signal<Run[]>([]);
   readonly historyState = signal('');
   readonly historyBusy = signal(false);
@@ -128,6 +141,7 @@ export class Dashboard {
   });
 
   constructor() {
+    void this.loadMe();
     void this.loadHistory();
     void this.loadVersions();
     inject(DestroyRef).onDestroy(() => {
@@ -215,6 +229,53 @@ export class Dashboard {
     }
   }
 
+  addRule() {
+    this.visualRules.update(rules => rules.length >= 20 ? rules : [...rules, {type: 'ORDER'}]);
+  }
+
+  removeRule(index: number) {
+    this.visualRules.update(rules => rules.filter((_, position) => position !== index));
+  }
+
+  /** Changing the type drops the fields of the other rule type, so a stale column never reaches the server. */
+  updateRule(index: number, key: string, value: string) {
+    this.visualRules.update(rules => rules.map((rule, position) => {
+      if (position !== index) return rule;
+      return key === 'type' ? {type: value} : {...rule, [key]: value};
+    }));
+  }
+
+  partsOf(rule: Record<string, unknown>): string[] {
+    const parts = rule['parts'];
+    return Array.isArray(parts) ? parts.map(String) : [];
+  }
+
+  togglePart(index: number, name: string, included: boolean) {
+    this.visualRules.update(rules => rules.map((rule, position) => {
+      if (position !== index) return rule;
+      const current = this.partsOf(rule);
+      if (included === current.includes(name)) return rule;
+      return {...rule, parts: included ? [...current, name] : current.filter(part => part !== name)};
+    }));
+  }
+
+  columnNames(columns: Record<string, unknown>[]): string[] {
+    return columns.map(column => this.field(column, 'name')).filter(name => name !== '');
+  }
+
+  numericNames(columns: Record<string, unknown>[]): string[] {
+    return columns.filter(column => column['type'] === 'INTEGER' || column['type'] === 'DECIMAL')
+      .map(column => this.field(column, 'name')).filter(name => name !== '');
+  }
+
+  private async loadMe() {
+    try {
+      this.me.set(await firstValueFrom(this.http.get<Me>('/api/me')));
+    } catch {
+      this.me.set(null);
+    }
+  }
+
   startVisual(value: string) {
     try {
       const parsed = JSON.parse(value);
@@ -223,6 +284,7 @@ export class Dashboard {
         throw new Error('La definición debe contener una lista de columnas.');
       }
       this.visual.set(parsed.columns);
+      this.visualRules.set(Array.isArray(parsed.rules) ? parsed.rules : []);
       this.schemaMessage.set(emptyMessage);
     } catch {
       this.schemaMessage.set({text: 'Corrige la definición JSON antes de abrir el editor visual.', error: true});
@@ -259,7 +321,8 @@ export class Dashboard {
       this.schemaMessage.set({text: 'Corrige la definición JSON antes de usar el editor visual.', error: true});
       return;
     }
-    const value = JSON.stringify({...current, columns: this.visual()}, null, 2);
+    const rules = this.visualRules();
+    const value = JSON.stringify({...current, columns: this.visual(), rules: rules.length ? rules : undefined}, null, 2);
     this.definition.set(value);
     this.definitionText.set(value);
     this.visual.set(null);
@@ -505,7 +568,7 @@ export class Dashboard {
       0: 'No se pudo conectar con DataClean.',
       400: 'Revisa los datos enviados.',
       401: 'Usuario o contraseña no válidos. Vuelve a introducirlos en el aviso del navegador.',
-      403: 'La petición no está permitida desde esta aplicación.',
+      403: 'Tu usuario no tiene permiso para esta operación.',
       404: 'No se encontró el esquema o la ejecución.',
       409: 'La versión ya existe con una definición diferente.',
       410: 'Las filas conservadas han caducado.',

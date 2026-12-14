@@ -85,7 +85,7 @@ Abre **http://localhost:8080**. El navegador pedirá usuario y contraseña (`DAT
 Pulsa **Ejecutar ejemplo** en el panel y verás el resultado de inmediato: 4 filas, 2 inválidas y 4 incidencias.
 
 > [!IMPORTANT]
-> **Seguridad.** La API no arranca sin `DATACLEAN_PASSWORD`: no hay contraseña por defecto. Las escrituras (`PUT`, `POST`, `PATCH`, `DELETE`) exigen la cabecera `X-Requested-With`, que el panel envía sola. Cada cliente tiene un límite de peticiones por minuto (`DATACLEAN_RATE_LIMIT_PER_MINUTE`, 300 por defecto) y recibe `429` si lo supera. Detrás de un proxy, todos sus clientes comparten el límite.
+> **Seguridad.** La API no arranca sin `DATACLEAN_PASSWORD`: no hay contraseña por defecto. Hay tres roles: **ADMIN** (todo, incluidos los esquemas), **UPLOADER** (sube archivos y correcciones) y **VIEWER** (solo lectura). Las cuentas de carga y de lectura son opcionales: `DATACLEAN_UPLOADER_USER` / `DATACLEAN_UPLOADER_PASSWORD` y `DATACLEAN_VIEWER_USER` / `DATACLEAN_VIEWER_PASSWORD`. Las escrituras (`PUT`, `POST`, `PATCH`, `DELETE`) exigen la cabecera `X-Requested-With`, que el panel envía sola. Cada cliente tiene un límite de peticiones por minuto (`DATACLEAN_RATE_LIMIT_PER_MINUTE`, 300 por defecto) y recibe `429` si lo supera. Detrás de un proxy, todos sus clientes comparten el límite.
 
 > [!TIP]
 > ¿El puerto 8080 está ocupado? Define `DATACLEAN_PORT=8081` en `.env`.

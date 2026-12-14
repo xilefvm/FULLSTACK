@@ -15,6 +15,7 @@ describe('Dashboard', () => {
     // The constructor loads the history and the schema versions.
     http.expectOne(request => request.url === '/api/runs').flush([]);
     http.expectOne(request => request.url === '/api/schemas').flush([]);
+    http.expectOne(request => request.url === '/api/me').flush({username: 'admin', roles: ['ADMIN']});
   });
 
   afterEach(() => http.verify());

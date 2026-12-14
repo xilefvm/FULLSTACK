@@ -28,6 +28,10 @@ dataclean:
     username: ${DATACLEAN_USER:admin}
     password: ${DATACLEAN_PASSWORD:}
     requests-per-minute: ${DATACLEAN_RATE_LIMIT_PER_MINUTE:300}
+    uploader-username: ${DATACLEAN_UPLOADER_USER:}
+    uploader-password: ${DATACLEAN_UPLOADER_PASSWORD:}
+    viewer-username: ${DATACLEAN_VIEWER_USER:}
+    viewer-password: ${DATACLEAN_VIEWER_PASSWORD:}
   launch-retry-seconds: 5
   worker:
     enabled: true

@@ -8,6 +8,23 @@ servers:
 security:
   - basicAuth: []
 paths:
+  /api/me:
+    get:
+      summary: Signed-in user and roles
+      description: Lets a client show only the actions the user may perform.
+      responses:
+        '200':
+          description: The signed-in user and their roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [username, roles]
+                properties:
+                  username: {type: string}
+                  roles:
+                    type: array
+                    items: {type: string, enum: [ADMIN, UPLOADER, VIEWER]}
   /api/schemas:
     get:
       operationId: listSchemaVersions
@@ -268,7 +285,8 @@ components:
       type: http
       scheme: basic
       description: >-
-        Usuario y contraseña definidos con DATACLEAN_USER y DATACLEAN_PASSWORD. Las escrituras
+        Roles: ADMIN (todo, incluidos los esquemas), UPLOADER (cargas y correcciones) y VIEWER (solo lectura).
+        La cuenta de administración usa DATACLEAN_USER y DATACLEAN_PASSWORD. Las escrituras
         (PUT, POST, PATCH, DELETE) exigen además la cabecera X-Requested-With; el panel la envía sola.
         Las peticiones que superan el límite de DATACLEAN_RATE_LIMIT_PER_MINUTE reciben 429.
   parameters:
