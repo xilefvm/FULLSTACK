@@ -5,7 +5,8 @@
   "scripts": {
     "build": "ng build",
     "start": "ng serve",
-    "test": "ng test --watch=false"
+    "test": "ng test --watch=false",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@angular/common": "22.3.0",
@@ -19,6 +20,7 @@
     "@angular/cli": "22.3.0",
     "@angular/compiler": "22.3.0",
     "@angular/compiler-cli": "22.3.0",
+    "@playwright/test": "^1.66.0",
     "happy-dom": "^21.0.4",
     "typescript": "~6.0.0",
     "vitest": "^5.1.2"

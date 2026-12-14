@@ -121,6 +121,18 @@ paths:
                   description: XLSX or XLS sheet name. Omit to read the first sheet.
                 file: {type: string, format: binary, description: CSV, JSON, JSONL, XML, fixed-width text or Excel (XLSX/XLS) up to 20 MiB}
       responses:
+        '200':
+          description: The same file was already validated with this schema version, format, sheet and retention option. The existing run is returned and nothing is validated again.
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string, format: uuid}
         '202':
           description: Run queued
           headers:

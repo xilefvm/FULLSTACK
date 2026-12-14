@@ -68,7 +68,12 @@ class RunController {
         var schema = schemas.find(schemaName, schemaVersion)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Schema version not found"));
         requireUsable(schema, format);
-        UUID id = runs.submit(schemaName, schemaVersion, file.getBytes(), format, sheet, retainRecords);
+        byte[] payload = file.getBytes();
+        var existing = runs.reusable(schemaName, schemaVersion, RunStore.sha256(payload), format, sheet, retainRecords);
+        if (existing.isPresent()) {
+            return ResponseEntity.ok().location(URI.create("/api/runs/" + existing.get())).body(new Submission(existing.get()));
+        }
+        UUID id = runs.submit(schemaName, schemaVersion, payload, format, sheet, retainRecords);
         return ResponseEntity.accepted().location(URI.create("/api/runs/" + id)).body(new Submission(id));
     }
 

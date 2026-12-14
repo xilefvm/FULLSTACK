@@ -236,7 +236,7 @@ En Excel, las fechas sin hora se convierten a `AAAA-MM-DD`, y los números y boo
 ### El flujo completo
 
 1. **Guarda un esquema** en *Esquemas*, con el editor visual. ¿No sabes qué poner? Pulsa **Crear esquema a partir del archivo** (CSV y JSONL).
-2. **Valida** en *Validar archivo*. Pulsa **Iniciar validación**.
+2. **Valida** en *Validar archivo*. Pulsa **Iniciar validación**. Si envías un archivo idéntico con el mismo esquema, versión, formato, hoja y opción de conservar filas, no se vuelve a validar: se muestra el resultado anterior (la API responde `200` en lugar de `202`). Una ejecución fallida no se reutiliza, así que puedes reenviar el archivo después de corregirlo.
 3. **Lee** el resultado: contadores, incidencias y el CSV completo.
 4. **Corrige** (opcional): activa *Conservar filas*, edita una incidencia con **Editar valor**, revisa los cambios y pulsa **Confirmar y revalidar**. Se crea una ejecución vinculada en la que se revalidan **todas** las filas, y puedes descargar el archivo corregido.
 
@@ -329,6 +329,12 @@ docker compose -p dataclean-bench-review down -v
 ```sh
 mvn verify              # tests unitarios y de integración
 cd frontend && npm test # tests del panel (Vitest)
+```
+
+Las pruebas end-to-end usan un navegador real y necesitan la API en marcha, por ejemplo con Docker Compose y `DATACLEAN_PASSWORD` definida:
+
+```sh
+E2E_PASSWORD="tu-contraseña" E2E_BASE_URL=http://127.0.0.1:8080 npm --prefix frontend run e2e
 ```
 
 <details>

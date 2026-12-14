@@ -403,8 +403,11 @@ export class Dashboard {
     const sheet = data.get('sheet');
     if (typeof sheet !== 'string' || !sheet.trim()) data.delete('sheet');
     let id: string;
+    let reused: boolean;
     try {
-      ({id} = await firstValueFrom(this.http.post<{id: string}>('/api/runs', data)));
+      const response = await firstValueFrom(this.http.post<{id: string}>('/api/runs', data, {observe: 'response'}));
+      id = response.body?.id ?? '';
+      reused = response.status === 200;
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 404) {
         throw new Error(`El esquema «${data.get('schemaName')}» v${data.get('schemaVersion')} no está registrado. `
@@ -414,7 +417,9 @@ export class Dashboard {
     }
     this.watch(id);
     void this.loadHistory();
-    return 'Archivo aceptado. Consulta su estado en Resultados.';
+    return reused
+      ? 'Ese archivo ya se validó con este esquema. Se muestra el resultado anterior, sin volver a validarlo.'
+      : 'Archivo aceptado. Consulta su estado en Resultados.';
   }
 
   private watch(id: string) {

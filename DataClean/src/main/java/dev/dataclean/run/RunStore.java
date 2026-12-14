@@ -8,7 +8,10 @@ import dev.dataclean.engine.DatasetValidator.ValidatedRecord;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.ResultSet;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
+import java.util.HexFormat;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -52,10 +55,35 @@ public class RunStore {
     public UUID submit(String name, int version, byte[] payload, DatasetFormat format, String sheet, boolean retainRecords) {
         UUID id = UUID.randomUUID();
         jdbc.sql("""
-                INSERT INTO validation_run(id, schema_name, schema_version, payload, state, input_format, sheet_name, retain_records)
-                VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?)
-                """).params(id, name, version, payload, format.name(), sheet, retainRecords).update();
+                INSERT INTO validation_run(id, schema_name, schema_version, payload, state, input_format, sheet_name,
+                    retain_records, file_sha256)
+                VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?)
+                """).params(id, name, version, payload, format.name(), sheet, retainRecords, sha256(payload)).update();
         return id;
+    }
+
+    public static String sha256(byte[] payload) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /**
+     * The newest run for identical bytes, with the same schema version, format, sheet and retention option,
+     * that has not failed. A failed run is never reused, so the same file can be sent again after a fix.
+     */
+    public Optional<UUID> reusable(String name, int version, String digest, DatasetFormat format, String sheet,
+                                   boolean retainRecords) {
+        return jdbc.sql("""
+                SELECT id FROM validation_run
+                WHERE file_sha256 = ? AND schema_name = ? AND schema_version = ? AND input_format = ?
+                  AND COALESCE(sheet_name, '') = COALESCE(CAST(? AS text), '')
+                  AND retain_records = ? AND state <> 'FAILED'
+                ORDER BY submitted_at DESC, id DESC LIMIT 1
+                """).params(digest, name, version, format.name(), sheet, retainRecords)
+                .query(UUID.class).optional();
     }
 
     public Optional<Run> find(UUID id) {

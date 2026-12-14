@@ -486,4 +486,32 @@ class DataCleanIT {
         return send(request("/api/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(body).build()).statusCode();
     }
+
+    @Test
+    void reusesTheExistingRunForAnIdenticalUpload() throws Exception {
+        assertThat(put("/api/schemas/dedupe/versions/1", SCHEMA).statusCode()).isEqualTo(201);
+        String csv = "id,region\n1,ES\n";
+        String first = submit("dedupe", 1, csv);
+
+        var again = upload("dedupe", 1, csv.getBytes(StandardCharsets.UTF_8), "CSV");
+        assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+        assertThat(again.headers().firstValue("Location")).contains(first);
+
+        var changed = upload("dedupe", 1, "id,region\n2,PT\n".getBytes(StandardCharsets.UTF_8), "CSV");
+        assertThat(changed.statusCode()).isEqualTo(202);
+        assertThat(changed.headers().firstValue("Location").orElseThrow()).isNotEqualTo(first);
+    }
+
+    private HttpResponse<String> upload(String name, int version, byte[] payload, String format) throws Exception {
+        String boundary = "dataclean-" + UUID.randomUUID();
+        String fields = field(boundary, "schemaName", name) + field(boundary, "schemaVersion", Integer.toString(version))
+                + field(boundary, "format", format);
+        String fileHeader = "--" + boundary
+                + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dataset\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n";
+        var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(fields + fileHeader),
+                HttpRequest.BodyPublishers.ofByteArray(payload), HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
+        return send(request("/api/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(body).build());
+    }
 }

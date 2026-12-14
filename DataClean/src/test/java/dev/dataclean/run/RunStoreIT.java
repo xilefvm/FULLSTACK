@@ -70,4 +70,26 @@ class RunStoreIT {
         assertThat(runs.find(id).orElseThrow().state()).isEqualTo(RunStore.State.QUEUED);
         assertThat(runs.pending()).doesNotContain(id);
     }
+
+    @Test
+    void reusesOnlyIdenticalRunsThatHaveNotFailed() {
+        jdbc.sql("""
+                INSERT INTO schema_version(name, version, definition) VALUES ('digest', 1, CAST(? AS jsonb))
+                """).param("{\"columns\":[{\"name\":\"id\",\"type\":\"STRING\"}]}").update();
+        byte[] bytes = "id\n1\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String digest = RunStore.sha256(bytes);
+        UUID first = runs.submit("digest", 1, bytes, DatasetFormat.CSV, null, false);
+
+        assertThat(runs.reusable("digest", 1, digest, DatasetFormat.CSV, null, false)).contains(first);
+        // Retention, format and content each make a different validation.
+        assertThat(runs.reusable("digest", 1, digest, DatasetFormat.CSV, null, true)).isEmpty();
+        assertThat(runs.reusable("digest", 1, digest, DatasetFormat.JSONL, null, false)).isEmpty();
+        assertThat(runs.reusable("digest", 1, RunStore.sha256("id\n2\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                DatasetFormat.CSV, null, false)).isEmpty();
+
+        // A failed run is not reused, so the same file can be sent again after it is fixed.
+        assertThat(runs.markRunning(first)).isTrue();
+        runs.fail(first, "Header does not match the schema.");
+        assertThat(runs.reusable("digest", 1, digest, DatasetFormat.CSV, null, false)).isEmpty();
+    }
 }
