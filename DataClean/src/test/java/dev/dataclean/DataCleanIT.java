@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -29,7 +30,8 @@ import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "dataclean.poll-ms=50")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"dataclean.poll-ms=50", "dataclean.security.password=integration-test-password"})
 class DataCleanIT {
     private static final String SCHEMA = """
             {"columns":[{"name":"id","type":"INTEGER","required":true},
@@ -393,7 +395,32 @@ class DataCleanIT {
     }
 
     private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofSeconds(10));
+        String credentials = Base64.getEncoder().encodeToString("admin:integration-test-password".getBytes(StandardCharsets.UTF_8));
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Basic " + credentials)
+                .header("X-Requested-With", "integration-test");
+    }
+
+    @Test
+    void refusesApiCallsWithoutCredentialsAndUnrequestedWrites() throws Exception {
+        var anonymous = send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/schemas")).build());
+        assertThat(anonymous.statusCode()).isEqualTo(401);
+        assertThat(anonymous.headers().firstValue("WWW-Authenticate")).isPresent();
+
+        var wrongPassword = send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/schemas"))
+                .header("Authorization", "Basic " + Base64.getEncoder().encodeToString("admin:wrong".getBytes(StandardCharsets.UTF_8)))
+                .build());
+        assertThat(wrongPassword.statusCode()).isEqualTo(401);
+
+        var forgedWrite = send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/schemas/x/versions/1"))
+                .header("Authorization", "Basic " + Base64.getEncoder().encodeToString("admin:integration-test-password".getBytes(StandardCharsets.UTF_8)))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"columns\":[{\"name\":\"id\",\"type\":\"STRING\"}]}"))
+                .build());
+        assertThat(forgedWrite.statusCode()).isEqualTo(403);
+
+        assertThat(get("/api/schemas").statusCode()).isEqualTo(200);
+        assertThat(get("/actuator/health").statusCode()).isEqualTo(200);
     }
 
     private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {

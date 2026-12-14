@@ -499,11 +499,14 @@ export class Dashboard {
     const fallback: Record<number, string> = {
       0: 'No se pudo conectar con DataClean.',
       400: 'Revisa los datos enviados.',
+      401: 'Usuario o contraseña no válidos. Vuelve a introducirlos en el aviso del navegador.',
+      403: 'La petición no está permitida desde esta aplicación.',
       404: 'No se encontró el esquema o la ejecución.',
       409: 'La versión ya existe con una definición diferente.',
       410: 'Las filas conservadas han caducado.',
       413: 'El archivo supera el límite de carga.',
       422: 'No se puede procesar la solicitud.',
+      429: 'Demasiadas peticiones seguidas. Espera un minuto e inténtalo de nuevo.',
     };
     const detail = typeof error.error?.detail === 'string' ? error.error.detail : '';
     return (detail && translate(detail)) || fallback[error.status] || `Error HTTP ${error.status}.`;

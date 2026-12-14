@@ -72,18 +72,23 @@ Sin DTD ni entidades externas en XML, fórmulas de Excel rechazadas, límites de
 
 ## 🚀 Arranque en 60 segundos
 
-Necesitas **Docker** activo. Desde la carpeta del proyecto:
+Necesitas **Docker** activo. Desde la carpeta del proyecto, crea tu archivo de configuración y define una contraseña:
 
 ```sh
+cp .env.example .env        # en PowerShell: Copy-Item .env.example .env
+# edita .env y cambia DATACLEAN_PASSWORD (mínimo 12 caracteres)
 docker compose up --build -d
 ```
 
-Abre **http://localhost:8080**. Arrancan a la vez la API, el panel, PostgreSQL y un worker de validación.
+Abre **http://localhost:8080**. El navegador pedirá usuario y contraseña (`DATACLEAN_USER`, `admin` por defecto). Arrancan a la vez la API, el panel, PostgreSQL y un worker de validación.
 
 Pulsa **Ejecutar ejemplo** en el panel y verás el resultado de inmediato: 4 filas, 2 inválidas y 4 incidencias.
 
+> [!IMPORTANT]
+> **Seguridad.** La API no arranca sin `DATACLEAN_PASSWORD`: no hay contraseña por defecto. Las escrituras (`PUT`, `POST`, `PATCH`, `DELETE`) exigen la cabecera `X-Requested-With`, que el panel envía sola. Cada cliente tiene un límite de peticiones por minuto (`DATACLEAN_RATE_LIMIT_PER_MINUTE`, 300 por defecto) y recibe `429` si lo supera. Detrás de un proxy, todos sus clientes comparten el límite.
+
 > [!TIP]
-> ¿El puerto 8080 está ocupado? Crea un `.env` junto a `compose.yml` con `DATACLEAN_PORT=8081`.
+> ¿El puerto 8080 está ocupado? Define `DATACLEAN_PORT=8081` en `.env`.
 >
 > ¿Quieres más workers? `docker compose up --build -d --scale worker=2`.
 

@@ -21,6 +21,9 @@ services:
         condition: service_healthy
     environment:
       DATACLEAN_WORKER_ENABLED: 'false'
+      DATACLEAN_USER: ${DATACLEAN_USER:-admin}
+      DATACLEAN_RATE_LIMIT_PER_MINUTE: ${DATACLEAN_RATE_LIMIT_PER_MINUTE:-300}
+      DATACLEAN_PASSWORD: ${DATACLEAN_PASSWORD:?Define DATACLEAN_PASSWORD in .env (at least 12 characters)}
       DB_URL: jdbc:postgresql://db:5432/dataclean
       DB_USER: dataclean
       DB_PASSWORD: ${DB_PASSWORD:-dataclean}

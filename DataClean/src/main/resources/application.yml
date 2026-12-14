@@ -24,6 +24,10 @@ server:
     include-message: never
 dataclean:
   poll-ms: 500
+  security:
+    username: ${DATACLEAN_USER:admin}
+    password: ${DATACLEAN_PASSWORD:}
+    requests-per-minute: ${DATACLEAN_RATE_LIMIT_PER_MINUTE:300}
   launch-retry-seconds: 5
   worker:
     enabled: true

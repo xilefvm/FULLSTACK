@@ -5,6 +5,8 @@ info:
   description: Versioned CSV, JSONL, JSON, XML, XLSX, XLS and fixed-width validation with asynchronous runs and downloadable issue reports.
 servers:
   - url: /
+security:
+  - basicAuth: []
 paths:
   /api/schemas:
     get:
@@ -249,6 +251,14 @@ paths:
         '404': {description: Run not found}
         '409': {description: Run has not completed successfully}
 components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: >-
+        Usuario y contraseña definidos con DATACLEAN_USER y DATACLEAN_PASSWORD. Las escrituras
+        (PUT, POST, PATCH, DELETE) exigen además la cabecera X-Requested-With; el panel la envía sola.
+        Las peticiones que superan el límite de DATACLEAN_RATE_LIMIT_PER_MINUTE reciben 429.
   parameters:
     RunId:
       name: id

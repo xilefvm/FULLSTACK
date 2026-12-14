@@ -14,7 +14,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 // Without the worker, no dispatcher competes for the run, so the launch-failure SQL can be checked directly.
-@SpringBootTest(properties = "dataclean.worker.enabled=false")
+@SpringBootTest(properties = {"dataclean.worker.enabled=false", "dataclean.security.password=integration-test-password"})
 class RunStoreIT {
     @TestConfiguration(proxyBeanMethods = false)
     static class TestDatabase {

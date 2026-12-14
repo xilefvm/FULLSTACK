@@ -16,6 +16,10 @@ if (recoveryProject) {
   }
 }
 
+const password = process.env.DATACLEAN_PASSWORD;
+if (!password) throw new Error('Set DATACLEAN_PASSWORD (and optionally DATACLEAN_USER) to run the benchmark.');
+const credentials = Buffer.from((process.env.DATACLEAN_USER ?? 'admin') + ':' + password).toString('base64');
+
 const schema = 'benchmark';
 const text = 'x'.repeat(64);
 const csv = ['id,value,region\n'];
@@ -107,8 +111,9 @@ function removeProbe() {
   sql('DROP TRIGGER dataclean_benchmark_pause ON row_issue; DROP FUNCTION dataclean_benchmark_pause();');
 }
 
-async function request(route, options, timeout = 15000) {
-  const response = await fetch(new URL(route, base), {...options, signal: AbortSignal.timeout(timeout)});
+async function request(route, options = {}, timeout = 15000) {
+  const headers = {...options.headers, Authorization: 'Basic ' + credentials, 'X-Requested-With': 'benchmark'};
+  const response = await fetch(new URL(route, base), {...options, headers, signal: AbortSignal.timeout(timeout)});
   if (!response.ok) throw new Error(route + ' returned ' + response.status + ': ' + await response.text());
   return response;
 }

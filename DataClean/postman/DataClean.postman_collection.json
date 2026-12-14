@@ -24,6 +24,14 @@
     {
       "key": "correctionPollAttempts",
       "value": "0"
+    },
+    {
+      "key": "username",
+      "value": "admin"
+    },
+    {
+      "key": "password",
+      "value": ""
     }
   ],
   "item": [
@@ -603,6 +611,28 @@
           }
         }
       ]
+    }
+  ],
+  "auth": {
+    "type": "basic",
+    "basic": [
+      {
+        "key": "username",
+        "value": "{{username}}",
+        "type": "string"
+      },
+      {
+        "key": "password",
+        "value": "{{password}}",
+        "type": "string"
+      }
+    ]
+  },
+  "header": [
+    {
+      "key": "X-Requested-With",
+      "value": "Postman",
+      "type": "text"
     }
   ]
 }
