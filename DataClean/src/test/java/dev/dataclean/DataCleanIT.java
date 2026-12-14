@@ -514,4 +514,20 @@ class DataCleanIT {
         return send(request("/api/runs").header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(body).build());
     }
+
+    @Test
+    void appliesCrossColumnRulesAndRefusesInvalidOnes() throws Exception {
+        String schema = """
+                {"columns":[{"name":"start","type":"DATE","required":true},{"name":"end","type":"DATE"}],
+                 "rules":[{"type":"ORDER","before":"start","after":"end"}]}
+                """;
+        assertThat(put("/api/schemas/periods/versions/1", schema).statusCode()).isEqualTo(201);
+        assertThat(put("/api/schemas/periods/versions/2", """
+                {"columns":[{"name":"start","type":"DATE"},{"name":"end","type":"DATE"}],
+                 "rules":[{"type":"ORDER","before":"start","after":"missing"}]}
+                """).statusCode()).isEqualTo(400);
+
+        String run = submit("periods", 1, "start,end\n2026-01-01,2026-02-01\n2026-03-01,2026-02-01\n");
+        awaitReport(run, "2,end,ORDER_VIOLATED");
+    }
 }

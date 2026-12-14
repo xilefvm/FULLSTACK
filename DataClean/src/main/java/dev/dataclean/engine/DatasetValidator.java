@@ -4,6 +4,7 @@ import dev.dataclean.RuleViolation;
 
 import dev.dataclean.schema.SchemaDefinition;
 import dev.dataclean.schema.SchemaDefinition.Column;
+import dev.dataclean.schema.SchemaDefinition.CrossRule;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.DuplicateHeaderMode;
@@ -82,7 +83,7 @@ public class DatasetValidator {
 
     public Summary validate(byte[] payload, DatasetFormat format, String sheet, SchemaDefinition schema,
                             Consumer<Issue> issues, Consumer<ValidatedRecord> records) {
-        var rows = new Rows(schema.columns(), schema.ignoresExtraColumns(), issues, records);
+        var rows = new Rows(schema.columns(), schema.ignoresExtraColumns(), schema.rules(), issues, records);
         switch (format) {
             case CSV -> readCsv(payload, schema.delimiter(), rows);
             case JSONL -> readJsonl(payload, rows);
@@ -344,6 +345,8 @@ public class DatasetValidator {
         private final List<Column> columns;
         private final Set<String> names;
         private final boolean ignoreExtra;
+        private final List<CrossRule> rules;
+        private final Map<String, Column> byName = new HashMap<>();
         /** File columns skipped because the schema allows extra columns; capped to keep the run summary small. */
         private final Set<String> ignored = new java.util.LinkedHashSet<>();
         private final Consumer<Issue> issues;
@@ -352,13 +355,16 @@ public class DatasetValidator {
         private long total;
         private long invalid;
 
-        Rows(List<Column> columns, boolean ignoreExtra, Consumer<Issue> issues, Consumer<ValidatedRecord> records) {
+        Rows(List<Column> columns, boolean ignoreExtra, List<CrossRule> rules, Consumer<Issue> issues,
+             Consumer<ValidatedRecord> records) {
             this.columns = columns;
             this.ignoreExtra = ignoreExtra;
+            this.rules = rules;
             this.issues = issues;
             this.records = records;
             names = columns.stream().map(Column::name).collect(Collectors.toSet());
             for (Column column : columns) {
+                byName.put(column.name(), column);
                 if (column.unique()) seen.put(column.name(), new HashMap<>());
             }
         }
@@ -418,6 +424,35 @@ public class DatasetValidator {
             if (records != null) records.accept(new ValidatedRecord(total, false, data.get()));
         }
 
+        /**
+         * Checks one rule on the row. The rule is skipped when one of its cells is empty or already failed its own
+         * column rule, so every problem is reported once, where it starts.
+         */
+        private Issue crossRuleViolation(CrossRule rule, Map<String, String> clean, Set<String> failed, int index) {
+            if ("ORDER".equals(rule.type())) {
+                if (!usable(rule.before(), clean, failed) || !usable(rule.after(), clean, failed)) return null;
+                int order = compare(byName.get(rule.before()), clean.get(rule.before()), clean.get(rule.after()));
+                return order > 0 ? new Issue(total, index, rule.after(), "ORDER_VIOLATED", null) : null;
+            }
+            if (!usable(rule.total(), clean, failed)) return null;
+            BigDecimal sum = BigDecimal.ZERO;
+            for (String part : rule.parts()) {
+                if (!usable(part, clean, failed)) return null;
+                sum = sum.add(new BigDecimal(clean.get(part)));
+            }
+            return new BigDecimal(clean.get(rule.total())).compareTo(sum) != 0
+                    ? new Issue(total, index, rule.total(), "SUM_MISMATCH", null) : null;
+        }
+
+        private static boolean usable(String column, Map<String, String> clean, Set<String> failed) {
+            return column != null && !failed.contains(column) && !clean.getOrDefault(column, "").isEmpty();
+        }
+
+        private int compare(Column column, String left, String right) {
+            if (column.type() == SchemaDefinition.Type.DATE) return LocalDate.parse(left).compareTo(LocalDate.parse(right));
+            return new BigDecimal(left).compareTo(new BigDecimal(right));
+        }
+
         void accept(Function<String, String> values) {
             accept(values, null);
         }
@@ -426,6 +461,8 @@ public class DatasetValidator {
             total++;
             int index = 0;
             Map<String, String> data = records == null ? null : new LinkedHashMap<>();
+            Map<String, String> clean = new HashMap<>();
+            Set<String> failed = new HashSet<>();
             for (Column column : columns) {
                 String raw = values.apply(column.name());
                 String value = raw == null ? "" : raw.strip();
@@ -437,7 +474,16 @@ public class DatasetValidator {
                 }
                 if (code != null) issues.accept(new Issue(total, index++, column.name(), code,
                         suggest(code, raw == null ? null : value, column, firstRow)));
+                if (code != null) failed.add(column.name());
+                clean.put(column.name(), value);
                 if (data != null) data.put(column.name(), raw == null ? null : value);
+            }
+            for (CrossRule rule : rules) {
+                Issue violation = crossRuleViolation(rule, clean, failed, index);
+                if (violation != null) {
+                    issues.accept(violation);
+                    index++;
+                }
             }
             if (index != 0) invalid++;
             if (records != null) records.accept(new ValidatedRecord(total, index == 0,

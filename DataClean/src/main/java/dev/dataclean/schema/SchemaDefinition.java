@@ -3,14 +3,28 @@ package dev.dataclean.schema;
 import dev.dataclean.RuleViolation;
 
 import java.math.BigDecimal;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-public record SchemaDefinition(Character delimiter, List<Column> columns, Boolean ignoreExtraColumns) {
+public record SchemaDefinition(Character delimiter, List<Column> columns, Boolean ignoreExtraColumns,
+                                   List<CrossRule> rules) {
     private static final Pattern NAME = Pattern.compile("[a-zA-Z][a-zA-Z0-9_-]{0,63}");
+
+    /**
+     * A rule between columns of the same row. ORDER requires {@code before <= after}; SUM requires
+     * {@code total == sum(parts)}. Unused fields stay null.
+     */
+    public record CrossRule(String type, String before, String after, String total, List<String> parts) {}
     private static final int MAX_POSITION = 10_000;
+    private static final int MAX_RULES = 20;
+    private static final int MAX_PARTS = 20;
+    private static final Set<Type> ORDERABLE = EnumSet.of(Type.DATE, Type.INTEGER, Type.DECIMAL);
+    private static final Set<Type> NUMERIC = EnumSet.of(Type.INTEGER, Type.DECIMAL);
 
     public enum Type { STRING, INTEGER, DECIMAL, DATE, BOOLEAN }
     public enum Format { EMAIL }
@@ -77,6 +91,10 @@ public record SchemaDefinition(Character delimiter, List<Column> columns, Boolea
         }
     }
 
+    public SchemaDefinition(Character delimiter, List<Column> columns, Boolean ignoreExtraColumns) {
+        this(delimiter, columns, ignoreExtraColumns, List.of());
+    }
+
     public SchemaDefinition(Character delimiter, List<Column> columns) {
         this(delimiter, columns, false);
     }
@@ -103,6 +121,45 @@ public record SchemaDefinition(Character delimiter, List<Column> columns, Boolea
         }
         requireNoOverlap(columns);
         columns = List.copyOf(columns);
+        rules = rules == null ? List.of() : List.copyOf(rules);
+        if (rules.size() > MAX_RULES) throw new RuleViolation("A schema allows at most " + MAX_RULES + " cross-column rules");
+        var byName = new HashMap<String, Column>();
+        for (Column column : columns) byName.put(column.name(), column);
+        for (CrossRule rule : rules) requireValidRule(rule, byName);
+    }
+
+    private static void requireValidRule(CrossRule rule, Map<String, Column> byName) {
+        if (rule == null || rule.type() == null) throw new RuleViolation("Each cross-column rule needs a type");
+        switch (rule.type()) {
+            case "ORDER" -> {
+                Column before = referencedColumn(rule.before(), byName);
+                Column after = referencedColumn(rule.after(), byName);
+                if (before.name().equals(after.name()) || before.type() != after.type() || !ORDERABLE.contains(before.type())) {
+                    throw new RuleViolation("An ORDER rule compares two different DATE, INTEGER or DECIMAL columns of the same type");
+                }
+            }
+            case "SUM" -> {
+                Column total = referencedColumn(rule.total(), byName);
+                if (!NUMERIC.contains(total.type())) throw new RuleViolation("A SUM rule needs an INTEGER or DECIMAL total column");
+                if (rule.parts() == null || rule.parts().isEmpty() || rule.parts().size() > MAX_PARTS) {
+                    throw new RuleViolation("A SUM rule needs between 1 and " + MAX_PARTS + " part columns");
+                }
+                var seen = new HashSet<String>();
+                for (String part : rule.parts()) {
+                    Column column = referencedColumn(part, byName);
+                    if (!NUMERIC.contains(column.type()) || column.name().equals(total.name()) || !seen.add(column.name())) {
+                        throw new RuleViolation("SUM parts must be different INTEGER or DECIMAL columns, other than the total");
+                    }
+                }
+            }
+            default -> throw new RuleViolation("A cross-column rule type must be ORDER or SUM");
+        }
+    }
+
+    private static Column referencedColumn(String name, Map<String, Column> byName) {
+        Column column = name == null ? null : byName.get(name);
+        if (column == null) throw new RuleViolation("Cross-column rules must name existing columns");
+        return column;
     }
 
     /** Fixed-width positions must not share characters; columns without a position are not compared. */

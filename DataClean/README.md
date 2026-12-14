@@ -222,6 +222,32 @@ En Excel, las fechas sin hora se convierten a `AAAA-MM-DD`, y los números y boo
 
 </details>
 
+### 🔗 Reglas entre columnas
+
+Una fila puede tener reglas que comparan varias columnas. Se declaran en `rules`, con un máximo de 20 por esquema:
+
+| Regla | Qué comprueba | Incidencia |
+| :--- | :--- | :---: |
+| `ORDER` | `before` no es posterior a `after`. Fechas, enteros o decimales del mismo tipo. | `ORDER_VIOLATED` en `after` |
+| `SUM` | `total` es igual a la suma de `parts` (de 1 a 20 columnas numéricas). | `SUM_MISMATCH` en `total` |
+
+```json
+{
+  "columns": [
+    {"name": "start", "type": "DATE", "required": true},
+    {"name": "end", "type": "DATE"},
+    {"name": "net", "type": "DECIMAL"}, {"name": "tax", "type": "DECIMAL"},
+    {"name": "gross", "type": "DECIMAL"}
+  ],
+  "rules": [
+    {"type": "ORDER", "before": "start", "after": "end"},
+    {"type": "SUM", "total": "gross", "parts": ["net", "tax"]}
+  ]
+}
+```
+
+Una regla se omite en una fila si alguna celda está vacía o ya falla su propia regla de columna, así que cada problema se marca una sola vez. Las reglas se validan al guardar el esquema: columnas inexistentes o tipos incompatibles dan `400`. El editor visual todavía no las muestra; se definen en el JSON.
+
 ---
 
 ## 🖥️ La interfaz

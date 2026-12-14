@@ -1,6 +1,14 @@
 // Server error texts, translated for the Spanish interface.
 // The API answers in English; the interface is in Spanish.
 const serverMessages: Record<string, string> = {
+  'A cross-column rule type must be ORDER or SUM': 'El tipo de regla entre columnas debe ser ORDER o SUM.',
+  'Cross-column rules must name existing columns': 'Las reglas entre columnas deben usar columnas que existan en el esquema.',
+  'An ORDER rule compares two different DATE, INTEGER or DECIMAL columns of the same type': 'ORDER compara dos columnas distintas de fecha, entero o decimal del mismo tipo.',
+  'A SUM rule needs an INTEGER or DECIMAL total column': 'SUM necesita una columna total de tipo entero o decimal.',
+  'SUM parts must be different INTEGER or DECIMAL columns, other than the total': 'Las partes de SUM deben ser columnas enteras o decimales distintas, y no la del total.',
+  'A SUM rule needs between 1 and 20 part columns': 'SUM necesita entre 1 y 20 columnas de partes.',
+  'A schema allows at most 20 cross-column rules': 'Un esquema admite como máximo 20 reglas entre columnas.',
+  'Each cross-column rule needs a type': 'Cada regla entre columnas necesita un tipo.',
   'Schema version not found': 'Esa versión del esquema no está registrada. Guárdala en «Esquemas versionados» o pulsa «Ejecutar ejemplo».',
   'This schema version is immutable': 'Esa versión ya existe con otra definición y no se puede modificar. Usa un número de versión nuevo.',
   'Run not found': 'No se encontró la ejecución.',

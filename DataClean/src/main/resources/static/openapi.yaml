@@ -312,6 +312,23 @@ components:
           type: boolean
           default: false
           description: Skip file columns (or JSONL properties) that are not in the schema and report them in Run.ignoredColumns instead of failing.
+        rules:
+          type: array
+          maxItems: 20
+          description: >-
+            Rules between columns of the same row. ORDER checks that before is less than or equal to after
+            (DATE, INTEGER or DECIMAL columns of the same type), and reports ORDER_VIOLATED on after. SUM checks
+            that total equals the sum of parts, and reports SUM_MISMATCH on total. A rule is skipped when one of its
+            cells is empty or already fails its own column rule.
+          items:
+            type: object
+            required: [type]
+            properties:
+              type: {type: string, enum: [ORDER, SUM]}
+              before: {type: string}
+              after: {type: string}
+              total: {type: string}
+              parts: {type: array, minItems: 1, maxItems: 20, items: {type: string}}
         columns:
           type: array
           minItems: 1
