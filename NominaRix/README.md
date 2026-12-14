@@ -1,10 +1,10 @@
-﻿# NominaRix
+# NominaRix
 
 **Procesamiento de nóminas por lotes, con trazabilidad desde el fichero de entrada hasta el resultado de cada ejecución.**
 
 NominaRix recibe ficheros CSV o JSON, valida y calcula cada nómina, guarda los resultados en PostgreSQL y registra las incidencias del lote. La consola web permite generar datos de prueba, lanzar ejecuciones, consultar el historial y descargar informes. El proyecto permite comparar el procesamiento secuencial y paralelo y observar qué ocurre al ejecutar dos veces el mismo lote.
 
-**Stack:** Java 21 · Spring Boot 3.4 · Spring Batch · PostgreSQL 16 · Angular 19 · OpenPDF · Docker Compose · Prometheus · Grafana
+**Stack:** Java 21 · Spring Boot 4.0.10 · Spring Batch 6 · PostgreSQL 16 · Angular 19 · OpenPDF · Docker Compose · Prometheus · Grafana
 
 [Arranque rápido](#arranque-rápido) · [Demo](#demo-de-procesamiento-y-reproceso) · [Arquitectura](#arquitectura) · [Formatos de entrada](#formatos-de-entrada) · [API](#referencia-de-la-api) · [Desarrollo](#desarrollo-local)
 
@@ -138,7 +138,7 @@ La transacción cubre un chunk. Una ejecución interrumpida puede haber confirma
 | `payroll_file_audit` | Huella y metadatos del fichero asociado a la ejecución |
 | `payroll_job_metrics` | Contadores de inserciones, duplicados y omisiones por ejecución |
 
-Flyway aplica las [migraciones del dominio](src/main/resources/db/migration) al arrancar. Spring Batch inicializa sus tablas de metadatos. La vista de nóminas enmascara el identificador fiscal y oculta el IBAN. Los ficheros de entrada, la base de datos y los informes de diagnóstico pueden contener datos personales.
+Flyway aplica las [migraciones](src/main/resources/db/migration) al arrancar. La migración V3 prepara las tablas de Spring Batch 6 y conserva las ejecuciones y los identificadores al actualizar una base de Spring Batch 5. La vista de nóminas enmascara el identificador fiscal y oculta el IBAN. Los ficheros de entrada, la base de datos y los informes de diagnóstico pueden contener datos personales.
 
 ## Formatos de entrada
 
@@ -198,7 +198,7 @@ Los puertos publicados por Compose se ajustan mediante `POSTGRES_PORT`, `BACKEND
 | `NOMINARIX_REPORT_DIR` | `./data/reports` | Directorio de PDF |
 | `NOMINARIX_CHUNK_SIZE` | `500` | Registros por chunk |
 | `NOMINARIX_SKIP_LIMIT` | `5000` | Límite de errores omitibles |
-| `NOMINARIX_CONCURRENCY` | `4` | Hilos en modo paralelo |
+| `NOMINARIX_CONCURRENCY` | `4` | Hilos del pool en modo paralelo. El ejecutor de chunks de Spring Batch 6 admite hasta cuatro chunks en vuelo en esta configuración. |
 | `nominarix.batch.retry-limit` | `3` | Límite de reintentos de Spring Batch |
 | `nominarix.batch.max-errors-in-pdf` | `2000` | Límite de incidencias detalladas en el PDF |
 
@@ -266,4 +266,4 @@ npm run build
 | La subida devuelve 413 | Revisa el tamaño total de la petición multipart. Nginx y Spring limitan la petición a 100 MB. |
 | El PDF devuelve 404 | Comprueba el estado de `generateErrorReportStep` y que el fichero siga presente en `data/reports/`. |
 | Un lote grande supera el presupuesto de omisiones | Consulta el estado del paso y el resumen de errores, y ajusta la tasa de filas inválidas del generador o corrige el fichero. |
-| Testcontainers no encuentra Docker | Comprueba `docker info` desde la terminal en la que ejecutas Maven. El proyecto fija Testcontainers 1.21.4. |
+| Testcontainers no encuentra Docker | Comprueba `docker info` desde la terminal en la que ejecutas Maven. El proyecto usa la versión de Testcontainers gestionada por Spring Boot. |

@@ -8,14 +8,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameter;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.StepExecution;
-import org.springframework.batch.core.explore.JobExplorer;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.repository.explore.JobExplorer;
 import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -98,8 +98,7 @@ class PayrollJobControllerTest {
     /** Ejecución de consulta con modo, contexto y, opcionalmente, un step ya terminado. */
     private JobExecution queryableExecution(long id, String mode, ExecutionContext context) {
         JobExecution execution = completedExecution(id);
-        when(execution.getJobParameters()).thenReturn(new JobParameters(Map.of(
-                "executionMode", new JobParameter<>(mode, String.class))));
+        when(execution.getJobParameters()).thenReturn(new JobParametersBuilder().addString("executionMode", mode).toJobParameters());
         when(execution.getExecutionContext()).thenReturn(context);
         when(execution.getStartTime()).thenReturn(null);
         when(execution.getEndTime()).thenReturn(null);

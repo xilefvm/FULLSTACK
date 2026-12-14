@@ -2,21 +2,20 @@ package com.nominarix.query;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.batch.core.JobInstance;
-import org.springframework.batch.core.JobParameter;
+import org.springframework.batch.core.job.JobInstance;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.nominarix.report.PayrollErrorReportService;
 import java.io.IOException;
 import java.nio.file.Path;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -44,13 +43,13 @@ class PayrollQueryIntegrationTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     /** Contador para que cada job tenga parámetros únicos y no se reutilice una instancia. */
     private static final AtomicLong RUN_IDS = new AtomicLong(1000);
 
     @Autowired
-    private JobLauncher jobLauncher;
+    private JobOperator jobOperator;
 
     @Autowired
     private Job payrollProcessingJob;
@@ -94,7 +93,7 @@ class PayrollQueryIntegrationTest {
                 .addString("executionMode", "SEQUENTIAL")
                 .addLong("runTimestamp", RUN_IDS.incrementAndGet())
                 .toJobParameters();
-        JobExecution execution = jobLauncher.run(payrollProcessingJob, params);
+        JobExecution execution = jobOperator.start(payrollProcessingJob, params);
         executionId = execution.getId();
         return executionId;
     }
@@ -249,8 +248,8 @@ class PayrollQueryIntegrationTest {
     @Test
     void reportIncludesErrorsAndToleratesMissingOptionalFields() throws Exception {
         insertErrorWithNullableFields();
-        JobExecution withTimes = new JobExecution(new JobInstance(1L, "payroll"), NULLABLE_JOB,
-                new JobParameters(Map.of("inputFile", new JobParameter<>("errores.csv", String.class))));
+        JobExecution withTimes = new JobExecution(NULLABLE_JOB, new JobInstance(1L, "payroll"),
+                new JobParametersBuilder().addString("inputFile", "errores.csv").toJobParameters());
         withTimes.setStartTime(java.time.LocalDateTime.now().minusSeconds(30));
         withTimes.setEndTime(java.time.LocalDateTime.now());
 
@@ -261,8 +260,8 @@ class PayrollQueryIntegrationTest {
 
     @Test
     void reportWithoutTimesOrErrorsStillRendersAnEmptySection() throws Exception {
-        JobExecution empty = new JobExecution(new JobInstance(2L, "payroll"), 5151L,
-                new JobParameters(Map.of("inputFile", new JobParameter<>("vacio.csv", String.class))));
+        JobExecution empty = new JobExecution(5151L, new JobInstance(2L, "payroll"),
+                new JobParametersBuilder().addString("inputFile", "vacio.csv").toJobParameters());
 
         Path pdf = reportService.generateReport(empty);
 
@@ -300,8 +299,8 @@ class PayrollQueryIntegrationTest {
     @Test
     void reportOfAJobStillRunningMeasuresTheDurationUntilNow() throws Exception {
         // Caso real: el informe se genera antes de que el job tenga hora de fin
-        JobExecution running = new JobExecution(new JobInstance(3L, "payroll"), 6161L,
-                new JobParameters(Map.of("inputFile", new JobParameter<>("en-curso.csv", String.class))));
+        JobExecution running = new JobExecution(6161L, new JobInstance(3L, "payroll"),
+                new JobParametersBuilder().addString("inputFile", "en-curso.csv").toJobParameters());
         running.setStartTime(java.time.LocalDateTime.now().minusSeconds(90));
 
         Path pdf = reportService.generateReport(running);

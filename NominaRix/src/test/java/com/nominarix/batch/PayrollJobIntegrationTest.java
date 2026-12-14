@@ -1,18 +1,19 @@
 package com.nominarix.batch;
 
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecution;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.JobParametersBuilder;
-import org.springframework.batch.core.launch.JobLauncher;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -27,11 +28,10 @@ class PayrollJobIntegrationTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
     @Autowired
-    @org.springframework.beans.factory.annotation.Qualifier("jobLauncher")
-    private JobLauncher jobLauncher;
+    private JobOperator jobOperator;
 
     @Autowired
     private Job payrollProcessingJob;
@@ -43,6 +43,28 @@ class PayrollJobIntegrationTest {
     Path tempDir;
 
     @Test
+    void migratesExistingBatchFiveJobInstancesWithoutReusingIds() {
+        var migration = Flyway.configure()
+                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .schemas("legacy_batch");
+        migration.target("2").load().migrate();
+        jdbcTemplate.execute("CREATE TABLE legacy_batch.batch_job_instance (LIKE public.batch_job_instance INCLUDING ALL)");
+        jdbcTemplate.execute("CREATE SEQUENCE legacy_batch.batch_job_seq START WITH 73");
+        jdbcTemplate.update("""
+                INSERT INTO legacy_batch.batch_job_instance (job_instance_id, job_name, job_key)
+                VALUES (73, 'payrollProcessingJob', 'legacy-key')
+                """);
+
+        migration.target("3").load().migrate();
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT job_key FROM legacy_batch.batch_job_instance WHERE job_instance_id = 73
+                """, String.class)).isEqualTo("legacy-key");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT nextval('legacy_batch.batch_job_instance_seq')", Long.class)).isEqualTo(74L);
+    }
+
+    @Test
     void failedLoadStillGeneratesReportAndLeavesJobFailed() throws Exception {
         Path malformedJson = Files.writeString(tempDir.resolve("malformed.json"), "{\"not\": \"an array\"}");
         JobParameters params = new JobParametersBuilder()
@@ -50,7 +72,7 @@ class PayrollJobIntegrationTest {
                 .addString("inputFormat", "JSON")
                 .toJobParameters();
 
-        JobExecution execution = jobLauncher.run(payrollProcessingJob, params);
+        JobExecution execution = jobOperator.start(payrollProcessingJob, params);
 
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
         assertThat(execution.getStepExecutions())
@@ -77,7 +99,7 @@ class PayrollJobIntegrationTest {
                 .addLong("runTimestamp", 1L)
                 .toJobParameters();
 
-        JobExecution exec1 = jobLauncher.run(payrollProcessingJob, params1);
+        JobExecution exec1 = jobOperator.start(payrollProcessingJob, params1);
         assertThat(exec1.getStatus()).isEqualTo(BatchStatus.COMPLETED);
 
         Integer validCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM payroll_records", Integer.class);
@@ -101,7 +123,7 @@ class PayrollJobIntegrationTest {
                 .addLong("runTimestamp", 2L)
                 .toJobParameters();
 
-        JobExecution exec2 = jobLauncher.run(payrollProcessingJob, params2);
+        JobExecution exec2 = jobOperator.start(payrollProcessingJob, params2);
         assertThat(exec2.getStatus()).isEqualTo(BatchStatus.COMPLETED);
 
         Integer validCountAfterRerun = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM payroll_records", Integer.class);

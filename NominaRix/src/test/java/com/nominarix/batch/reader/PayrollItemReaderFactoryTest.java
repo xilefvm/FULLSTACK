@@ -1,11 +1,11 @@
 package com.nominarix.batch.reader;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.nominarix.domain.model.PayrollInputRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.ItemStreamReader;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStreamReader;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -26,7 +26,7 @@ class PayrollItemReaderFactoryTest {
     @TempDir
     Path dir;
 
-    private final PayrollItemReaderFactory factory = new PayrollItemReaderFactory(new ObjectMapper());
+    private final PayrollItemReaderFactory factory = new PayrollItemReaderFactory(new JsonMapper());
 
     /** Lee todos los registros del lector y lo cierra. */
     private static java.util.List<PayrollInputRecord> readAll(ItemStreamReader<PayrollInputRecord> reader) throws Exception {
@@ -72,7 +72,7 @@ class PayrollItemReaderFactoryTest {
         reader.open(new ExecutionContext());
         try {
             assertThatThrownBy(reader::read)
-                    .isInstanceOf(org.springframework.batch.item.file.FlatFileParseException.class);
+                    .isInstanceOf(org.springframework.batch.infrastructure.item.file.FlatFileParseException.class);
             assertThat(reader.read().lineNumber()).isEqualTo(3L);
         } finally {
             reader.close();

@@ -18,7 +18,7 @@ class GlobalExceptionHandlerTest {
 
     @Test
     void recursoInexistenteDevuelve404() {
-        ResponseEntity<?> response = handler.handleGeneric(new NoResourceFoundException(HttpMethod.GET, "api/x"));
+        ResponseEntity<?> response = handler.handleGeneric(new NoResourceFoundException(HttpMethod.GET, "api/x", "/api/x"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }

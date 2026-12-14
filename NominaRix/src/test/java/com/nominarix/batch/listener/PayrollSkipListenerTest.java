@@ -7,7 +7,7 @@ import com.nominarix.domain.model.PayrollInputRecord;
 import com.nominarix.domain.model.ProcessedPayroll;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
-import org.springframework.batch.item.file.FlatFileParseException;
+import org.springframework.batch.infrastructure.item.file.FlatFileParseException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;

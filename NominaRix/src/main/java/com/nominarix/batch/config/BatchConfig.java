@@ -1,6 +1,6 @@
 package com.nominarix.batch.config;
 
-import com.fasterxml.jackson.core.JsonParseException;
+import tools.jackson.core.exc.StreamReadException;
 import com.nominarix.batch.listener.PayrollMetricsListener;
 import com.nominarix.batch.listener.PayrollSkipListener;
 import com.nominarix.batch.processor.PayrollItemProcessor;
@@ -11,20 +11,19 @@ import com.nominarix.domain.model.PayrollInputRecord;
 import com.nominarix.domain.model.ProcessedPayroll;
 import com.nominarix.report.GenerateErrorReportTasklet;
 import org.springframework.batch.core.BatchStatus;
-import org.springframework.batch.core.Job;
-import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.flow.JobExecutionDecider;
-import org.springframework.batch.core.Step;
-import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.core.step.Step;
+import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.configuration.annotation.StepScope;
 import org.springframework.batch.core.job.flow.FlowExecutionStatus;
 import org.springframework.batch.core.job.builder.JobBuilder;
-import org.springframework.batch.core.launch.support.RunIdIncrementer;
 import org.springframework.batch.core.launch.support.TaskExecutorJobLauncher;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.builder.StepBuilder;
-import org.springframework.batch.item.ItemStreamReader;
-import org.springframework.batch.item.file.FlatFileParseException;
+import org.springframework.batch.infrastructure.item.ItemStreamReader;
+import org.springframework.batch.infrastructure.item.file.FlatFileParseException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -115,8 +114,7 @@ public class BatchConfig {
     }
 
     /**
-     * Define el job principal con {@link RunIdIncrementer} para permitir múltiples ejecuciones
-     * parametrizadas y trazabilidad completa en {@code BATCH_JOB_EXECUTION}.
+     * Define el job de procesamiento y su flujo de informe.
      */
     @Bean
     public Job payrollProcessingJob(
@@ -134,7 +132,6 @@ public class BatchConfig {
         };
 
         return new JobBuilder("payrollProcessingJob", jobRepository)
-                .incrementer(new RunIdIncrementer())
                 .listener(metricsListener)
                 .start(executionModeDecider)
                     .on("PARALLEL").to(processPayrollStepParallel)
@@ -170,7 +167,7 @@ public class BatchConfig {
     ) {
         return buildProcessStep(STEP_SEQUENTIAL, jobRepository, transactionManager, properties,
                 payrollItemReader, payrollItemProcessor, payrollWriter, skipListener, metricsListener,
-                new SyncTaskExecutor(), 1);
+                new SyncTaskExecutor());
     }
 
     /**
@@ -190,7 +187,7 @@ public class BatchConfig {
     ) {
         return buildProcessStep(STEP_PARALLEL, jobRepository, transactionManager, properties,
                 payrollItemReader, payrollItemProcessor, payrollWriter, skipListener, metricsListener,
-                payrollParallelTaskExecutor, properties.concurrency());
+                payrollParallelTaskExecutor);
     }
 
     /**
@@ -209,8 +206,7 @@ public class BatchConfig {
             IdempotentPayrollWriter writer,
             PayrollSkipListener skipListener,
             PayrollMetricsListener metricsListener,
-            TaskExecutor executor,
-            int throttleLimit
+            TaskExecutor executor
     ) {
         ExponentialBackOffPolicy backOff = new ExponentialBackOffPolicy();
         backOff.setInitialInterval(500L);
@@ -226,7 +222,7 @@ public class BatchConfig {
                 .skipLimit(properties.skipLimit())
                 .skip(PayrollValidationException.class)
                 .skip(FlatFileParseException.class)
-                .skip(JsonParseException.class)
+                .skip(StreamReadException.class)
                 .skip(IllegalArgumentException.class)
                 .noRollback(PayrollValidationException.class)
                 .retryLimit(properties.retryLimit())
@@ -236,7 +232,6 @@ public class BatchConfig {
                 .listener(skipListener)
                 .listener(metricsListener)
                 .taskExecutor(executor)
-                .throttleLimit(throttleLimit)
                 .build();
     }
 
